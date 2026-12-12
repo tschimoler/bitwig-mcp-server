@@ -11,6 +11,7 @@ from typing import List
 from mcp.types import Resource
 
 from bitwig_mcp_server.osc.controller import BitwigOSCController
+from bitwig_mcp_server.settings import get_settings
 
 # Set up logging
 logger = logging.getLogger(__name__)
@@ -447,20 +448,32 @@ def _read_transport_resource(controller: BitwigOSCController) -> str:
     return "\n".join(result)
 
 
-def _read_tracks_resource(controller: BitwigOSCController) -> str:
+def _read_tracks_resource(
+    controller: BitwigOSCController, bank_size: int | None = None
+) -> str:
     """Read tracks resource
 
     Args:
         controller: BitwigOSCController instance
+        bank_size: Number of tracks in DrivenByMoss's OSC track bank. Defaults to
+            the ``track_bank_size`` setting.
 
     Returns:
         Information about all tracks
     """
     tracks_info = []
+    if bank_size is None:
+        bank_size = get_settings().track_bank_size
 
-    # Attempt to get information for up to 32 tracks (bounded by Bitwig's
-    # configured OSC track bank size, not this loop)
-    for i in range(1, 33):
+    # Read every track in the OSC track bank. The bank size must match the
+    # bank page size configured in DrivenByMoss (Settings -> Controllers -> OSC).
+    for i in range(1, bank_size + 1):
+        # Bitwig keeps stale values in the cache after a track is deleted, so
+        # skip tracks that DrivenByMoss reports as gone. If "exists" was never
+        # received, fall back to the name check below.
+        if controller.server.get_message(f"/track/{i}/exists") in (0, False):
+            continue
+
         name = controller.server.get_message(f"/track/{i}/name")
 
         # If we have a name, consider the track valid
