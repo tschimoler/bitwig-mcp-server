@@ -30,6 +30,9 @@ import logging
 import sys
 from typing import Any, Dict, Optional
 
+from bitwig_mcp_server.osc.controller import BitwigOSCController
+from bitwig_mcp_server.settings import Settings
+
 # Set up logging
 logging.basicConfig(
     level=logging.INFO,
@@ -37,12 +40,6 @@ logging.basicConfig(
     handlers=[logging.StreamHandler()],
 )
 logger = logging.getLogger("osc_query")
-
-# Add parent directory to path so we can import our modules
-sys.path.append("..")
-
-from bitwig_mcp_server.osc.controller import BitwigOSCController
-from bitwig_mcp_server.settings import Settings
 
 
 async def connect_to_bitwig() -> Optional[BitwigOSCController]:
