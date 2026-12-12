@@ -856,14 +856,24 @@ class BitwigBrowserIndexer:
 
                         logger.info(f"  Filter {filter_index}: {filter_name}")
 
-                        # First, try to directly get the selected item
-                        selected_item_name = self.controller.server.get_message(
-                            f"/browser/filter/{filter_index}/selectedItemName"
-                        )
+                        # DrivenByMoss only flags the selection on each item
+                        selected_item_name = None
+                        item_prefix = f"/browser/filter/{filter_index}/item"
+                        for item_index in range(1, 17):
+                            if self.controller.server.get_message(
+                                f"{item_prefix}/{item_index}/isSelected"
+                            ):
+                                selected_item_name = self.controller.server.get_message(
+                                    f"{item_prefix}/{item_index}/name"
+                                )
+                                break
 
-                        if (
-                            selected_item_name
-                            and selected_item_name != f"Any {filter_name}"
+                        wildcard = self.controller.server.get_message(
+                            f"/browser/filter/{filter_index}/wildcard"
+                        )
+                        if selected_item_name and selected_item_name not in (
+                            wildcard,
+                            f"Any {filter_name}",
                         ):
                             logger.info(f"    Selected item: {selected_item_name}")
                             item_name = selected_item_name
@@ -1129,7 +1139,9 @@ class BitwigBrowserIndexer:
 
             # Try to set up browser contexts if we didn't inherit them
             contexts = {}
-            controller_exists = hasattr(self, 'controller') and self.controller is not None
+            controller_exists = (
+                hasattr(self, "controller") and self.controller is not None
+            )
             if controller_exists:
                 logger.info("Setting up browser contexts to access different tabs...")
                 contexts = await setup_browser_contexts(self.controller)
