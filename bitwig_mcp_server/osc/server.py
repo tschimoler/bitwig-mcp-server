@@ -51,6 +51,19 @@ logger = logging.getLogger(__name__)
 DEFAULT_BITWIG_IP = "127.0.0.1"
 DEFAULT_RECEIVE_PORT = 9000  # Port we listen on
 
+POLL_INTERVAL = 0.02  # How often the wait methods re-check, in seconds
+
+# DrivenByMoss sends these without any state change worth waiting for: /update wraps
+# every bundle (VU-only ones too), and the position strings change during playback.
+_HEARTBEAT_ADDRESSES = frozenset({"/update", "/time/str", "/beat/str"})
+
+
+def _is_meter(address: str) -> bool:
+    """Whether an address streams continuously (VU meters and heartbeats)"""
+    return (
+        address.endswith("/vu") or "/vu/" in address or address in _HEARTBEAT_ADDRESSES
+    )
+
 
 class BitwigOSCServer:
     """Server for receiving OSC messages from Bitwig Studio"""
@@ -72,6 +85,8 @@ class BitwigOSCServer:
         self.port = port
         self.running = False
         self.received_messages: dict[str, Any] = {}
+        # time.monotonic() of the last message that was not a meter
+        self.last_state_change: float = 0.0
         self.server: Optional[ThreadingOSCUDPServer] = None
         self.server_thread: Optional[threading.Thread] = None
 
@@ -104,6 +119,10 @@ class BitwigOSCServer:
         else:
             self.received_messages[address] = None
             logger.debug(f"[{timestamp}] Received: {address} (no value)")
+
+        # Set after storing, so a waiter that sees the time also sees the value
+        if not _is_meter(address):
+            self.last_state_change = time.monotonic()
 
     def start(self) -> None:
         """Start the OSC server"""
@@ -181,6 +200,50 @@ class BitwigOSCServer:
                 return self.received_messages[address]
             time.sleep(0.1)
         return None
+
+    def wait_for_quiet(
+        self, since: float, quiet: float = 0.15, timeout: float = 3.0
+    ) -> bool:
+        """Wait for Bitwig to finish sending state updates
+
+        Args:
+            since: A time.monotonic() value; an update must arrive after it
+            quiet: How long no update may arrive before the state counts as settled
+            timeout: Maximum time to wait in seconds
+
+        Returns:
+            True once updates arrived and then stopped, False on timeout
+        """
+        deadline = time.monotonic() + timeout
+        while True:
+            now = time.monotonic()
+            last = self.last_state_change
+            if last > since and now - last >= quiet:
+                return True
+            if now >= deadline:
+                return False
+            time.sleep(POLL_INTERVAL)
+
+    def wait_for_value(
+        self, address: str, predicate: Callable[[Any], bool], timeout: float = 2.0
+    ) -> bool:
+        """Wait until the cached value of an address satisfies a predicate
+
+        Args:
+            address: The OSC address
+            predicate: Called with the latest value, or None if not received
+            timeout: Maximum time to wait in seconds
+
+        Returns:
+            True as soon as the predicate holds, False on timeout
+        """
+        deadline = time.monotonic() + timeout
+        while True:
+            if predicate(self.received_messages.get(address)):
+                return True
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(POLL_INTERVAL)
 
     def clear_messages(self) -> None:
         """Clear all stored messages"""

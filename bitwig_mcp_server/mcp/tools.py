@@ -7,6 +7,7 @@ This module provides MCP tools for controlling Bitwig Studio.
 import asyncio
 import logging
 import os
+import time
 from pathlib import Path
 from typing import Any, Dict, List
 
@@ -792,10 +793,38 @@ def get_bitwig_tools() -> List[Tool]:
     ]
 
 
-async def _refresh_state(controller: BitwigOSCController) -> None:
-    """Ask Bitwig to resend its full state and give it a moment to arrive."""
+_STILL_UPDATING_NOTE = (
+    "\n\nNote: Bitwig was still sending updates after 3s; "
+    "this may be incomplete. Call again to re-check."
+)
+
+
+async def _refresh_state(controller: BitwigOSCController) -> bool:
+    """Ask Bitwig to resend its full state and wait for it to finish arriving.
+
+    Returns False if Bitwig had not gone quiet before the wait timed out.
+    """
+    since = time.monotonic()
     controller.client.refresh()
-    await asyncio.sleep(0.5)
+    return await asyncio.to_thread(controller.server.wait_for_quiet, since)
+
+
+async def _confirm_track_flag(
+    controller: BitwigOSCController, track_index: int, flag: str, expected: bool
+) -> bool:
+    """Wait for Bitwig to report a track's on/off flag as the expected value."""
+    return await asyncio.to_thread(
+        controller.server.wait_for_value,
+        f"/track/{track_index}/{flag}",
+        lambda v: v is not None and bool(v) == expected,
+    )
+
+
+def _unconfirmed_text(track_index: int, command: str) -> str:
+    return (
+        f"Track {track_index} {command} sent, but Bitwig did not confirm within 2s. "
+        "The track may be inactive (e.g. in a deactivated group) or Bitwig is lagging."
+    )
 
 
 async def execute_tool(
@@ -970,9 +999,11 @@ async def execute_tool(
 
             controller.client.set_track_record_arm(track_index, armed)
             state = "armed" if armed else "disarmed"
-            return [
-                TextContent(type="text", text=f"Track {track_index} record {state}")
-            ]
+            if await _confirm_track_flag(controller, track_index, "recarm", armed):
+                text = f"Track {track_index} record {state}"
+            else:
+                text = _unconfirmed_text(track_index, f"record {state}")
+            return [TextContent(type="text", text=text)]
 
         elif name == "set_track_solo":
             track_index = arguments.get("track_index")
@@ -989,11 +1020,18 @@ async def execute_tool(
 
             controller.client.set_track_solo(track_index, solo)
             state = "enabled" if solo else "disabled"
-            return [TextContent(type="text", text=f"Track {track_index} solo {state}")]
+            if await _confirm_track_flag(controller, track_index, "solo", solo):
+                text = f"Track {track_index} solo {state}"
+            else:
+                text = _unconfirmed_text(track_index, f"solo {state}")
+            return [TextContent(type="text", text=text)]
 
         elif name == "list_tracks":
-            await _refresh_state(controller)
-            return [TextContent(type="text", text=_read_tracks_resource(controller))]
+            settled = await _refresh_state(controller)
+            text = _read_tracks_resource(controller)
+            if not settled:
+                text += _STILL_UPDATING_NOTE
+            return [TextContent(type="text", text=text)]
 
         elif name == "get_track_info":
             track_index = arguments.get("track_index")
@@ -1004,10 +1042,13 @@ async def execute_tool(
             if not isinstance(track_index, int) or track_index < 1:
                 raise ValueError("Invalid track_index: must be a positive integer")
 
-            await _refresh_state(controller)
+            settled = await _refresh_state(controller)
             info = _read_track_resource(controller, track_index)
             sends = _read_track_sends_resource(controller, track_index)
-            return [TextContent(type="text", text=f"{info}\n\n{sends}")]
+            text = f"{info}\n\n{sends}"
+            if not settled:
+                text += _STILL_UPDATING_NOTE
+            return [TextContent(type="text", text=text)]
 
         elif name == "select_track":
             track_index = arguments.get("track_index")
