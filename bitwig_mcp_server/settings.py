@@ -52,6 +52,12 @@ class Settings(BaseSettings):
     bitwig_receive_port: int = Field(
         default=9000, description="Port to receive OSC messages from Bitwig"
     )
+    track_bank_size: int = Field(
+        default=64,
+        ge=1,
+        le=200,
+        description="Track bank page size configured in DrivenByMoss OSC settings",
+    )
 
     # MCP settings
     mcp_port: int = Field(

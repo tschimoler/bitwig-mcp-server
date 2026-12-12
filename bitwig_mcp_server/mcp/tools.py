@@ -292,11 +292,10 @@ def get_bitwig_tools() -> List[Tool]:
         Tool(
             name="list_tracks",
             description=(
-                "List the tracks in the current OSC track bank with their 1-based index, "
-                "name, volume, pan, mute, solo, record-arm and VU level. Use this to find "
-                "a track's index before calling other track tools. Only tracks in "
-                "DrivenByMoss's current track bank (often 8 at a time) are visible, not "
-                "necessarily the whole project."
+                "List all tracks visible to the OSC track bank (size set by DrivenByMoss's "
+                "bank page size, default config 64) with their 1-based index, name, volume, "
+                "pan, mute, solo, record-arm and VU level. Use this to find a track's index "
+                "before calling other track tools."
             ),
             inputSchema={"type": "object", "properties": {}},
         ),

@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from bitwig_mcp_server.mcp.resources import _read_tracks_resource
 from bitwig_mcp_server.mcp.tools import execute_tool, get_bitwig_tools
 
 
@@ -1132,6 +1133,57 @@ async def test_execute_tool_list_tracks():
     assert "Track 2: Bass" in text
     assert "Solo: True" in text
     assert "Track 3" not in text
+
+
+@pytest.mark.asyncio
+async def test_execute_tool_list_tracks_beyond_old_32_limit():
+    """list_tracks reaches tracks past 32 when the track bank is 64 wide."""
+    controller = _controller_with_messages(
+        {
+            "/track/40/name": "Late Track",
+            "/track/40/exists": 1,
+        }
+    )
+
+    with patch("bitwig_mcp_server.mcp.tools.asyncio.sleep", AsyncMock()):
+        result = await execute_tool(controller, "list_tracks", {})
+
+    assert "Track 40: Late Track" in result[0].text
+
+
+@pytest.mark.asyncio
+async def test_execute_tool_list_tracks_skips_deleted_track():
+    """A track reported as non-existent is skipped even if its name is still cached."""
+    controller = _controller_with_messages(
+        {
+            "/track/3/name": "Stale Name",
+            "/track/3/exists": 0,
+            "/track/4/name": "Live Track",
+            "/track/4/exists": 1,
+        }
+    )
+
+    with patch("bitwig_mcp_server.mcp.tools.asyncio.sleep", AsyncMock()):
+        result = await execute_tool(controller, "list_tracks", {})
+
+    assert "Stale Name" not in result[0].text
+    assert "Track 3" not in result[0].text
+    assert "Track 4: Live Track" in result[0].text
+
+
+def test_read_tracks_resource_respects_bank_size():
+    """_read_tracks_resource only reads tracks up to the given bank size."""
+    controller = _controller_with_messages(
+        {
+            "/track/4/name": "Inside Bank",
+            "/track/5/name": "Outside Bank",
+        }
+    )
+
+    text = _read_tracks_resource(controller, bank_size=4)
+
+    assert "Track 4: Inside Bank" in text
+    assert "Track 5" not in text
 
 
 @pytest.mark.asyncio

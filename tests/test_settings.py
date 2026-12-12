@@ -25,6 +25,21 @@ def test_settings_defaults():
     assert settings.bitwig_send_port == 8000
     assert settings.bitwig_receive_port == 9000
     assert settings.mcp_port == 8080
+    assert settings.track_bank_size == 64
+
+
+def test_track_bank_size_env_override():
+    """BITWIG_MCP_TRACK_BANK_SIZE overrides the track bank size."""
+    with patch.dict(os.environ, {"BITWIG_MCP_TRACK_BANK_SIZE": "32"}):
+        assert Settings().track_bank_size == 32
+
+
+def test_track_bank_size_validation():
+    """Track bank size must be between 1 and 200, as DrivenByMoss allows."""
+    with pytest.raises(ValidationError):
+        Settings(track_bank_size=0)
+    with pytest.raises(ValidationError):
+        Settings(track_bank_size=201)
 
 
 def test_settings_validation():
