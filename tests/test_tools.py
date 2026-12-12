@@ -2,7 +2,7 @@
 Tests for the Bitwig MCP Server tools module.
 """
 
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -36,6 +36,8 @@ def test_get_bitwig_tools():
         "duplicate_track",
         "rename_track",
         "add_track",
+        "list_tracks",
+        "get_track_info",
         "set_track_record_quantization",
         "set_launcher_post_recording_action",
         "set_launcher_default_quantization",
@@ -1096,3 +1098,89 @@ async def test_execute_tool_preset_browser_workflow():
 
     # Check the result
     assert "Preset browser workflow completed successfully" in result[0].text
+
+
+def _controller_with_messages(messages):
+    """Controller mock whose OSC server returns values from a dict."""
+    controller = MagicMock()
+    controller.client = MagicMock()
+    controller.server.get_message.side_effect = messages.get
+    return controller
+
+
+@pytest.mark.asyncio
+async def test_execute_tool_list_tracks():
+    """list_tracks refreshes Bitwig state and lists only tracks that exist."""
+    controller = _controller_with_messages(
+        {
+            "/track/1/name": "Drums",
+            "/track/1/volume": 100,
+            "/track/1/mute": 0,
+            "/track/2/name": "Bass",
+            "/track/2/solo": 1,
+        }
+    )
+
+    with patch("bitwig_mcp_server.mcp.tools.asyncio.sleep", AsyncMock()):
+        result = await execute_tool(controller, "list_tracks", {})
+
+    controller.client.refresh.assert_called_once()
+    text = result[0].text
+    assert "Track 1: Drums" in text
+    assert "Volume: 100" in text
+    assert "Mute: False" in text
+    assert "Track 2: Bass" in text
+    assert "Solo: True" in text
+    assert "Track 3" not in text
+
+
+@pytest.mark.asyncio
+async def test_execute_tool_list_tracks_empty():
+    """list_tracks reports when no tracks are visible."""
+    controller = _controller_with_messages({})
+
+    with patch("bitwig_mcp_server.mcp.tools.asyncio.sleep", AsyncMock()):
+        result = await execute_tool(controller, "list_tracks", {})
+
+    assert result[0].text == "No tracks found"
+
+
+@pytest.mark.asyncio
+async def test_execute_tool_get_track_info():
+    """get_track_info returns track details plus its sends."""
+    controller = _controller_with_messages(
+        {
+            "/track/2/name": "Bass",
+            "/track/2/pan": 64,
+            "/track/2/recarm": 1,
+            "/track/2/send/1/name": "Reverb",
+            "/track/2/send/1/volume": 40,
+            "/track/2/send/1/activated": 1,
+        }
+    )
+
+    with patch("bitwig_mcp_server.mcp.tools.asyncio.sleep", AsyncMock()):
+        result = await execute_tool(controller, "get_track_info", {"track_index": 2})
+
+    controller.client.refresh.assert_called_once()
+    text = result[0].text
+    assert "Track: Bass" in text
+    assert "Pan: 64" in text
+    assert "Record Armed: True" in text
+    assert "Send 1: Reverb - Volume: 40, Enabled: True" in text
+
+
+@pytest.mark.asyncio
+async def test_execute_tool_get_track_info_errors():
+    """get_track_info validates its argument and reports missing tracks."""
+    controller = _controller_with_messages({})
+
+    with patch("bitwig_mcp_server.mcp.tools.asyncio.sleep", AsyncMock()):
+        result = await execute_tool(controller, "get_track_info", {})
+        assert "Missing required argument: track_index" in result[0].text
+
+        result = await execute_tool(controller, "get_track_info", {"track_index": 0})
+        assert "Invalid track_index" in result[0].text
+
+        result = await execute_tool(controller, "get_track_info", {"track_index": 5})
+        assert "Track 5 not found" in result[0].text

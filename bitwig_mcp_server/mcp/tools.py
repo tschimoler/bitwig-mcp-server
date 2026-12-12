@@ -4,6 +4,7 @@ Bitwig MCP Tools
 This module provides MCP tools for controlling Bitwig Studio.
 """
 
+import asyncio
 import logging
 import os
 from pathlib import Path
@@ -11,6 +12,11 @@ from typing import Any, Dict, List
 
 from mcp.types import TextContent, Tool
 
+from bitwig_mcp_server.mcp.resources import (
+    _read_track_resource,
+    _read_track_sends_resource,
+    _read_tracks_resource,
+)
 from bitwig_mcp_server.osc.controller import BitwigOSCController
 from bitwig_mcp_server.utils.device_recommender import BitwigDeviceRecommender
 
@@ -281,6 +287,34 @@ def get_bitwig_tools() -> List[Tool]:
                     },
                 },
                 "required": ["track_index", "solo"],
+            },
+        ),
+        Tool(
+            name="list_tracks",
+            description=(
+                "List the tracks in the current OSC track bank with their 1-based index, "
+                "name, volume, pan, mute, solo, record-arm and VU level. Use this to find "
+                "a track's index before calling other track tools. Only tracks in "
+                "DrivenByMoss's current track bank (often 8 at a time) are visible, not "
+                "necessarily the whole project."
+            ),
+            inputSchema={"type": "object", "properties": {}},
+        ),
+        Tool(
+            name="get_track_info",
+            description=(
+                "Get detailed state for one track: name, type, volume, pan, mute, solo, "
+                "record-arm, color, VU level and its sends"
+            ),
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "track_index": {
+                        "type": "integer",
+                        "description": "Track index (1-based), as shown by list_tracks",
+                    }
+                },
+                "required": ["track_index"],
             },
         ),
         Tool(
@@ -759,6 +793,12 @@ def get_bitwig_tools() -> List[Tool]:
     ]
 
 
+async def _refresh_state(controller: BitwigOSCController) -> None:
+    """Ask Bitwig to resend its full state and give it a moment to arrive."""
+    controller.client.refresh()
+    await asyncio.sleep(0.5)
+
+
 async def execute_tool(
     controller: BitwigOSCController, name: str, arguments: Dict[str, Any]
 ) -> List[TextContent]:
@@ -951,6 +991,24 @@ async def execute_tool(
             controller.client.set_track_solo(track_index, solo)
             state = "enabled" if solo else "disabled"
             return [TextContent(type="text", text=f"Track {track_index} solo {state}")]
+
+        elif name == "list_tracks":
+            await _refresh_state(controller)
+            return [TextContent(type="text", text=_read_tracks_resource(controller))]
+
+        elif name == "get_track_info":
+            track_index = arguments.get("track_index")
+
+            if track_index is None:
+                raise ValueError("Missing required argument: track_index")
+
+            if not isinstance(track_index, int) or track_index < 1:
+                raise ValueError("Invalid track_index: must be a positive integer")
+
+            await _refresh_state(controller)
+            info = _read_track_resource(controller, track_index)
+            sends = _read_track_sends_resource(controller, track_index)
+            return [TextContent(type="text", text=f"{info}\n\n{sends}")]
 
         elif name == "select_track":
             track_index = arguments.get("track_index")
