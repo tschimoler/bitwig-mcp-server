@@ -4,6 +4,7 @@ Bitwig OSC Controller
 High-level controller that combines client and server functionality
 """
 
+import errno
 import logging
 import socket
 import time
@@ -14,6 +15,7 @@ from .error_handler import ErrorHandler
 from .exceptions import (
     BitwigNotRespondingError,
     ConnectionError,
+    ReceivePortInUseError,
     ResourceNotFoundError,
     TimeoutError,
 )
@@ -100,7 +102,11 @@ class BitwigOSCController:
             except Exception:
                 pass
 
-            error = ConnectionError(details=str(e))
+            error: ConnectionError
+            if isinstance(e, OSError) and e.errno == errno.EADDRINUSE:
+                error = ReceivePortInUseError(self.receive_port)
+            else:
+                error = ConnectionError(details=str(e))
             self.error_handler.record_error("start", error)
             raise error
 

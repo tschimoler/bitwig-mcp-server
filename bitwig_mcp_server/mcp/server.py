@@ -13,6 +13,7 @@ from mcp.server.stdio import stdio_server
 from mcp.types import TextContent
 
 from bitwig_mcp_server.osc.controller import BitwigOSCController
+from bitwig_mcp_server.osc.exceptions import ReceivePortInUseError
 from bitwig_mcp_server.settings import Settings
 
 # Set up logging
@@ -41,6 +42,11 @@ class BitwigMCPServer:
             self.settings.bitwig_receive_port,
         )
 
+        # True while another process holds the OSC receive port: commands can
+        # still be sent, but replies from Bitwig can't be received.
+        self.receive_port_busy = False
+        self._connect_lock = asyncio.Lock()
+
         # Set up handlers
         self._setup_handlers()
 
@@ -54,8 +60,8 @@ class BitwigMCPServer:
     async def start(self) -> None:
         """Start the Bitwig MCP server"""
         try:
-            # Start the OSC controller
-            self.controller.start()
+            # Start the OSC controller (blocking: binds the port and waits for Bitwig)
+            await asyncio.to_thread(self.controller.start)
 
             # Wait for controller to be ready
             wait_count = 0
@@ -73,6 +79,40 @@ class BitwigMCPServer:
             logger.exception(f"Failed to start Bitwig MCP Server: {e}")
             await self.stop()
             raise
+
+    async def ensure_connected(self) -> None:
+        """Connect to Bitwig on first use, retrying on later calls if it failed.
+
+        The OSC receive port is bound lazily so that an idle instance (one the
+        client started but never uses) doesn't hold it. If another process
+        already holds the port, the server keeps running in send-only mode.
+        """
+        if self.controller.ready:
+            return
+        async with self._connect_lock:
+            if self.controller.ready:
+                return
+            try:
+                await self.start()
+                self.receive_port_busy = False
+            except ReceivePortInUseError as e:
+                self.receive_port_busy = True
+                logger.warning(f"Running in send-only mode: {e}")
+            except Exception as e:
+                # Bitwig not responding etc.: let the call go ahead, sends may still work
+                self.receive_port_busy = False
+                logger.warning(
+                    f"Could not connect to Bitwig, will retry on next call: {e}"
+                )
+
+    def _send_only_notice(self) -> str:
+        port = self.settings.bitwig_receive_port
+        return (
+            f"Note: the command was sent to Bitwig, but OSC receive port {port} is held "
+            "by another process (probably another bitwig-mcp instance), so replies "
+            "from Bitwig can't be received. Any values read back may be missing or "
+            "stale. Close the other instance to restore two-way communication."
+        )
 
     async def stop(self) -> None:
         """Stop the Bitwig MCP server"""
@@ -107,7 +147,14 @@ class BitwigMCPServer:
         try:
             from bitwig_mcp_server.mcp.tools import execute_tool
 
-            return await execute_tool(self.controller, name, arguments)
+            await self.ensure_connected()
+            result = await execute_tool(self.controller, name, arguments)
+            if self.receive_port_busy:
+                result = [
+                    *result,
+                    TextContent(type="text", text=self._send_only_notice()),
+                ]
+            return result
         except Exception as e:
             logger.exception(f"Error calling tool {name}: {e}")
             return [TextContent(type="text", text=f"Error: {e!s}")]
@@ -130,6 +177,13 @@ class BitwigMCPServer:
         Raises:
             ValueError: If resource URI is unknown
         """
+        await self.ensure_connected()
+        if self.receive_port_busy:
+            raise ValueError(
+                f"Failed to read resource {uri}: OSC receive port "
+                f"{self.settings.bitwig_receive_port} is held by another process "
+                "(probably another bitwig-mcp instance), so Bitwig state can't be read"
+            )
         try:
             from bitwig_mcp_server.mcp.resources import read_resource
 
@@ -148,7 +202,10 @@ async def run_server(settings: Optional[Settings] = None) -> None:
     server = BitwigMCPServer(settings)
 
     try:
-        await server.start()
+        # Don't connect to Bitwig here: the OSC receive port is bound on the first
+        # tool call or resource read (see BitwigMCPServer.ensure_connected), so an
+        # idle instance doesn't block another one from receiving Bitwig's replies.
+        logger.info("Bitwig MCP Server ready; OSC connects on first use")
 
         # Serve the MCP protocol over stdio until the client disconnects
         async with stdio_server() as (read_stream, write_stream):

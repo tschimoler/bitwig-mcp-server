@@ -1,9 +1,11 @@
 """Tests for the BitwigOSCController class"""
 
+import errno
 import unittest
 from unittest.mock import MagicMock, patch
 
 from bitwig_mcp_server.osc.controller import BitwigOSCController
+from bitwig_mcp_server.osc.exceptions import ConnectionError, ReceivePortInUseError
 
 
 class TestBitwigOSCController(unittest.TestCase):
@@ -43,6 +45,29 @@ class TestBitwigOSCController(unittest.TestCase):
         # Test stop
         self.controller.stop()
         self.mock_server.stop.assert_called_once()
+
+    def test_start_port_in_use_raises_specific_error(self):
+        """A busy receive port raises ReceivePortInUseError, not a generic error"""
+        self.mock_server.start.side_effect = OSError(
+            errno.EADDRINUSE, "Address already in use"
+        )
+
+        with self.assertRaises(ReceivePortInUseError) as ctx:
+            self.controller.start()
+
+        self.assertEqual(ctx.exception.port, 9000)
+        self.assertIn("9000", str(ctx.exception))
+        self.assertFalse(self.controller.ready)
+        self.mock_client.refresh.assert_not_called()
+
+    def test_start_other_errors_stay_generic(self):
+        """Other startup failures still raise a plain ConnectionError"""
+        self.mock_server.start.side_effect = OSError(errno.EACCES, "Permission denied")
+
+        with self.assertRaises(ConnectionError) as ctx:
+            self.controller.start()
+
+        self.assertNotIsInstance(ctx.exception, ReceivePortInUseError)
 
     def test_context_manager(self):
         """Test context manager protocol"""

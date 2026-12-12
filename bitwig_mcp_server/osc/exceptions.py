@@ -99,3 +99,22 @@ class FeatureNotSupportedError(BitwigOSCError):
         if requirement:
             message += f". Requires: {requirement}"
         super().__init__(message)
+
+
+class ReceivePortInUseError(ConnectionError):
+    """Error when the OSC receive port is already bound by another process.
+
+    Typically another bitwig-mcp instance (e.g. one started for a different
+    Claude client) is holding the port. Outgoing commands still work; only
+    replies from Bitwig cannot be received.
+    """
+
+    def __init__(self, port: int):
+        """Initialize with the port that could not be bound."""
+        self.port = port
+        super().__init__(
+            details=(
+                f"OSC receive port {port} is already in use (probably by another "
+                "bitwig-mcp instance), so replies from Bitwig cannot be received"
+            )
+        )
