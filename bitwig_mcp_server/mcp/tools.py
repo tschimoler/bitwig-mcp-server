@@ -19,6 +19,7 @@ from bitwig_mcp_server.mcp.resources import (
     _read_tracks_resource,
 )
 from bitwig_mcp_server.osc.controller import BitwigOSCController
+from bitwig_mcp_server.settings import get_settings
 from bitwig_mcp_server.utils.device_recommender import BitwigDeviceRecommender
 
 # Set up logging
@@ -315,6 +316,32 @@ def get_bitwig_tools() -> List[Tool]:
                     }
                 },
                 "required": ["track_index"],
+            },
+        ),
+        Tool(
+            name="check_levels",
+            description=(
+                "Measure input levels before recording: peak and average VU per track, "
+                "with a status of OK, SILENT, HOT or NO DATA. Levels are on the 0-128 "
+                "meter scale (not dB) and are read before mute. This plays nothing "
+                "itself: the instruments must be making sound while it listens."
+            ),
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "seconds": {
+                        "type": "number",
+                        "description": "How long to listen",
+                        "default": 3,
+                        "minimum": 0.5,
+                        "maximum": 30,
+                    },
+                    "track_indices": {
+                        "type": "array",
+                        "items": {"type": "integer", "minimum": 1},
+                        "description": "Tracks to check (1-based). Defaults to all armed tracks",
+                    },
+                },
             },
         ),
         Tool(
@@ -843,6 +870,91 @@ def _unconfirmed_text(track_index: int, command: str) -> str:
     )
 
 
+def _level_line(label: str, values: List[float]) -> tuple[str, str]:
+    """A check_levels report line for one track, and its status."""
+    if not values:
+        return f"{label}: NO DATA", "NO DATA"
+    settings = get_settings()
+    peak = max(values)
+    if peak <= settings.level_silent_threshold:
+        status = "SILENT"
+    elif peak >= settings.level_hot_threshold:
+        status = "HOT"
+    else:
+        status = "OK"
+    average = round(sum(values) / len(values))
+    return f"{label}: peak {peak}, avg {average} (n={len(values)}) {status}", status
+
+
+async def _check_levels(
+    controller: BitwigOSCController, arguments: Dict[str, Any]
+) -> str:
+    """Listen to the VU meters of some tracks and report on each."""
+    seconds = arguments.get("seconds", 3)
+    if not isinstance(seconds, (int, float)) or not 0.5 <= seconds <= 30:
+        raise ValueError("Invalid seconds: must be a number from 0.5 to 30")
+
+    indices = arguments.get("track_indices")
+    if indices is not None and (
+        not isinstance(indices, list)
+        or not indices
+        or not all(isinstance(i, int) and i >= 1 for i in indices)
+    ):
+        raise ValueError(
+            "Invalid track_indices: must be a non-empty list of positive integers"
+        )
+
+    # Also makes Bitwig resend every meter, so the cached values are current
+    settled = await _refresh_state(controller)
+    get = controller.server.get_message
+
+    def exists(index: int) -> bool:
+        return get(f"/track/{index}/exists") not in (0, False) and bool(
+            get(f"/track/{index}/name")
+        )
+
+    if indices is None:
+        indices = [
+            i
+            for i in range(1, get_settings().track_bank_size + 1)
+            if exists(i) and get(f"/track/{i}/recarm")
+        ]
+        if not indices:
+            text = "No armed tracks to check"
+            return text if settled else text + _incomplete_note(controller)
+    else:
+        indices = list(dict.fromkeys(indices))
+        for i in indices:
+            if not exists(i):
+                raise ValueError(f"Track {i} not found")
+
+    controller.server.start_meter_capture()
+    try:
+        await asyncio.sleep(seconds)
+    finally:
+        captured = controller.server.stop_meter_capture()
+
+    lines = []
+    statuses = []
+    for i in indices:
+        name = get(f"/track/{i}/name")
+        line, status = _level_line(
+            f'Track {i} "{name}"', captured.get(f"/track/{i}/vu", [])
+        )
+        lines.append(line)
+        statuses.append(status)
+
+    counts = ", ".join(
+        f"{statuses.count(status)} {status}"
+        for status in ("OK", "HOT", "SILENT", "NO DATA")
+        if status in statuses
+    )
+    plural = "" if len(indices) == 1 else "s"
+    lines.append(f"{len(indices)} track{plural}: {counts}")
+    text = "\n".join(lines)
+    return text if settled else text + _incomplete_note(controller)
+
+
 async def execute_tool(
     controller: BitwigOSCController, name: str, arguments: Dict[str, Any]
 ) -> List[TextContent]:
@@ -1064,6 +1176,10 @@ async def execute_tool(
             text = f"{info}\n\n{sends}"
             if not settled:
                 text += _incomplete_note(controller)
+            return [TextContent(type="text", text=text)]
+
+        elif name == "check_levels":
+            text = await _check_levels(controller, arguments)
             return [TextContent(type="text", text=text)]
 
         elif name == "select_track":

@@ -59,6 +59,16 @@ class Settings(BaseSettings):
         description="Track bank page size configured in DrivenByMoss OSC settings",
     )
 
+    # check_levels thresholds, on the 0-128 VU scale
+    level_silent_threshold: int = Field(
+        default=3,
+        description="Peak VU at or below this is SILENT (0-128 scale, provisional)",
+    )
+    level_hot_threshold: int = Field(
+        default=118,
+        description="Peak VU at or above this is HOT (0-128 scale, provisional)",
+    )
+
     # MCP settings
     mcp_port: int = Field(
         default=8080, description="Port for MCP server HTTP/SSE transport"
