@@ -60,11 +60,14 @@ RECENT_WINDOW = 0.5  # How far back recent_addresses looks, in seconds
 _HEARTBEAT_ADDRESSES = frozenset({"/update", "/time/str", "/beat/str"})
 
 
+def _is_meter(address: str) -> bool:
+    """Whether an address is a VU meter"""
+    return address.endswith("/vu") or "/vu/" in address
+
+
 def _is_continuous(address: str) -> bool:
     """Whether an address streams continuously (VU meters and heartbeats)"""
-    return (
-        address.endswith("/vu") or "/vu/" in address or address in _HEARTBEAT_ADDRESSES
-    )
+    return _is_meter(address) or address in _HEARTBEAT_ADDRESSES
 
 
 class BitwigOSCServer:
@@ -92,6 +95,9 @@ class BitwigOSCServer:
         # (time, address) of the state changes within RECENT_WINDOW
         self._recent_changes: deque[tuple[float, str]] = deque()
         self._recent_lock = threading.Lock()  # handlers run on their own threads
+        # Meter values by address while a capture is running, else None
+        self._meter_capture: Optional[dict[str, list[float]]] = None
+        self._meter_lock = threading.Lock()
         self.server: Optional[ThreadingOSCUDPServer] = None
         self.server_thread: Optional[threading.Thread] = None
 
@@ -125,6 +131,11 @@ class BitwigOSCServer:
             self.received_messages[address] = None
             logger.debug(f"[{timestamp}] Received: {address} (no value)")
 
+        if args and _is_meter(address) and isinstance(args[0], (int, float)):
+            with self._meter_lock:
+                if self._meter_capture is not None:
+                    self._meter_capture.setdefault(address, []).append(args[0])
+
         # Set after storing, so a waiter that sees the time also sees the value
         if not _is_continuous(address):
             self._record_change(address)
@@ -148,6 +159,29 @@ class BitwigOSCServer:
         with self._recent_lock:
             counts = Counter(a for t, a in self._recent_changes if t >= cutoff)
         return counts.most_common(limit)
+
+    def start_meter_capture(self) -> None:
+        """Start collecting meter values
+
+        Bitwig only sends a meter when its value changes, so each capture starts
+        with the cached value: without it a silent or steady track has no samples.
+        """
+        with self._meter_lock:
+            self._meter_capture = {
+                address: [value]
+                for address, value in list(self.received_messages.items())
+                if _is_meter(address) and isinstance(value, (int, float))
+            }
+
+    def stop_meter_capture(self) -> dict[str, list[float]]:
+        """Stop collecting meter values
+
+        Returns:
+            The values of each meter address, oldest first
+        """
+        with self._meter_lock:
+            captured, self._meter_capture = self._meter_capture, None
+        return captured or {}
 
     def start(self) -> None:
         """Start the OSC server"""

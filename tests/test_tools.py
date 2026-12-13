@@ -2,7 +2,7 @@
 Tests for the Bitwig MCP Server tools module.
 """
 
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -39,6 +39,7 @@ def test_get_bitwig_tools():
         "add_track",
         "list_tracks",
         "get_track_info",
+        "check_levels",
         "set_track_record_quantization",
         "set_launcher_post_recording_action",
         "set_launcher_default_quantization",
@@ -1302,3 +1303,109 @@ async def test_still_updating_note_names_busy_addresses():
     result = await execute_tool(controller, "list_tracks", {})
 
     assert result[0].text.endswith("Still sending: /foo (42), /bar (17)")
+
+
+def _levels_controller(captured):
+    """Four tracks, 1-3 armed, plus a deleted slot that still looks armed."""
+    messages = {f"/track/{i}/name": f"Synth {i}" for i in range(1, 6)}
+    messages.update({f"/track/{i}/recarm": 1 for i in (1, 2, 3, 5)})
+    messages["/track/5/exists"] = 0
+    controller = _controller_with_messages(messages)
+    controller.server.stop_meter_capture.return_value = captured
+    return controller
+
+
+async def _run_check_levels(controller, arguments):
+    with patch("bitwig_mcp_server.mcp.tools.asyncio.sleep", AsyncMock()) as sleep:
+        result = await execute_tool(controller, "check_levels", arguments)
+    return result[0].text, sleep
+
+
+@pytest.mark.asyncio
+async def test_check_levels_reports_armed_tracks():
+    controller = _levels_controller(
+        {"/track/1/vu": [0, 72, 21], "/track/2/vu": [0], "/track/3/vu": [120]}
+    )
+
+    text, sleep = await _run_check_levels(controller, {})
+
+    assert text.splitlines() == [
+        'Track 1 "Synth 1": peak 72, avg 31 (n=3) OK',
+        'Track 2 "Synth 2": peak 0, avg 0 (n=1) SILENT',
+        'Track 3 "Synth 3": peak 120, avg 120 (n=1) HOT',
+        "3 tracks: 1 OK, 1 HOT, 1 SILENT",
+    ]
+    sleep.assert_awaited_once_with(3)
+    controller.client.refresh.assert_called_once()
+    controller.server.start_meter_capture.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_check_levels_explicit_tracks_and_no_data():
+    controller = _levels_controller({})
+
+    text, sleep = await _run_check_levels(
+        controller, {"track_indices": [4, 4], "seconds": 0.5}
+    )
+
+    assert text == 'Track 4 "Synth 4": NO DATA\n1 track: 1 NO DATA'
+    sleep.assert_awaited_once_with(0.5)
+    controller.client.refresh.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_check_levels_refreshes_for_uncached_track():
+    messages = {}
+    controller = _controller_with_messages(messages)
+    controller.client.refresh.side_effect = lambda: messages.update(
+        {"/track/1/name": "Drums"}
+    )
+    controller.server.stop_meter_capture.return_value = {"/track/1/vu": [50]}
+
+    text, _ = await _run_check_levels(controller, {"track_indices": [1]})
+
+    assert text.startswith('Track 1 "Drums": peak 50')
+    controller.client.refresh.assert_called_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("peak,status", [(10, "SILENT"), (11, "OK"), (118, "HOT")])
+async def test_check_levels_thresholds(peak, status):
+    controller = _levels_controller({"/track/1/vu": [peak]})
+
+    text, _ = await _run_check_levels(controller, {"track_indices": [1]})
+
+    assert text.splitlines()[0].endswith(status)
+
+
+@pytest.mark.asyncio
+async def test_check_levels_no_armed_tracks():
+    controller = _controller_with_messages({"/track/1/name": "Drums"})
+
+    text, sleep = await _run_check_levels(controller, {})
+
+    assert text == "No armed tracks to check"
+    sleep.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "arguments,message",
+    [
+        ({"seconds": 0.1}, "Invalid seconds"),
+        ({"seconds": 31}, "Invalid seconds"),
+        ({"seconds": "3"}, "Invalid seconds"),
+        ({"track_indices": []}, "Invalid track_indices"),
+        ({"track_indices": [0]}, "Invalid track_indices"),
+        ({"track_indices": 1}, "Invalid track_indices"),
+        ({"track_indices": [5]}, "Track 5 not found"),
+        ({"track_indices": [9]}, "Track 9 not found"),
+    ],
+)
+async def test_check_levels_invalid_arguments(arguments, message):
+    controller = _levels_controller({})
+
+    text, _ = await _run_check_levels(controller, arguments)
+
+    assert message in text
+    controller.server.start_meter_capture.assert_not_called()
