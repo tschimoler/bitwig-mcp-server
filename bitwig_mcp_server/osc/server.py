@@ -9,6 +9,7 @@ import logging
 import socket
 import threading
 import time
+from collections import Counter, deque
 from datetime import datetime
 from typing import Any, Callable, Optional
 
@@ -51,6 +52,20 @@ logger = logging.getLogger(__name__)
 DEFAULT_BITWIG_IP = "127.0.0.1"
 DEFAULT_RECEIVE_PORT = 9000  # Port we listen on
 
+POLL_INTERVAL = 0.02  # How often the wait methods re-check, in seconds
+RECENT_WINDOW = 0.5  # How far back recent_addresses looks, in seconds
+
+# DrivenByMoss sends these without any state change worth waiting for: /update wraps
+# every bundle (VU-only ones too), and the position strings change during playback.
+_HEARTBEAT_ADDRESSES = frozenset({"/update", "/time/str", "/beat/str"})
+
+
+def _is_continuous(address: str) -> bool:
+    """Whether an address streams continuously (VU meters and heartbeats)"""
+    return (
+        address.endswith("/vu") or "/vu/" in address or address in _HEARTBEAT_ADDRESSES
+    )
+
 
 class BitwigOSCServer:
     """Server for receiving OSC messages from Bitwig Studio"""
@@ -72,6 +87,11 @@ class BitwigOSCServer:
         self.port = port
         self.running = False
         self.received_messages: dict[str, Any] = {}
+        # time.monotonic() of the last message that was not continuous
+        self.last_state_change: float = 0.0
+        # (time, address) of the state changes within RECENT_WINDOW
+        self._recent_changes: deque[tuple[float, str]] = deque()
+        self._recent_lock = threading.Lock()  # handlers run on their own threads
         self.server: Optional[ThreadingOSCUDPServer] = None
         self.server_thread: Optional[threading.Thread] = None
 
@@ -104,6 +124,30 @@ class BitwigOSCServer:
         else:
             self.received_messages[address] = None
             logger.debug(f"[{timestamp}] Received: {address} (no value)")
+
+        # Set after storing, so a waiter that sees the time also sees the value
+        if not _is_continuous(address):
+            self._record_change(address)
+
+    def _record_change(self, address: str) -> None:
+        """Note the arrival of a non-continuous message"""
+        with self._recent_lock:
+            now = time.monotonic()
+            self.last_state_change = now
+            self._recent_changes.append((now, address))
+            while self._recent_changes[0][0] < now - RECENT_WINDOW:
+                self._recent_changes.popleft()
+
+    def recent_addresses(self, limit: int = 10) -> list[tuple[str, int]]:
+        """The busiest non-continuous addresses of the last RECENT_WINDOW seconds
+
+        Returns:
+            Up to `limit` (address, message count) pairs, most frequent first
+        """
+        cutoff = time.monotonic() - RECENT_WINDOW
+        with self._recent_lock:
+            counts = Counter(a for t, a in self._recent_changes if t >= cutoff)
+        return counts.most_common(limit)
 
     def start(self) -> None:
         """Start the OSC server"""
@@ -181,6 +225,68 @@ class BitwigOSCServer:
                 return self.received_messages[address]
             time.sleep(0.1)
         return None
+
+    def wait_for_quiet(
+        self, since: float, quiet: float = 0.15, timeout: float = 3.0
+    ) -> bool:
+        """Wait for Bitwig to finish sending state updates
+
+        Args:
+            since: A time.monotonic() value; an update must arrive after it
+            quiet: How long no update may arrive before the state counts as settled
+            timeout: Maximum time to wait in seconds
+
+        Returns:
+            True once updates arrived and then stopped, False on timeout
+        """
+        deadline = time.monotonic() + timeout
+        while True:
+            now = time.monotonic()
+            last = self.last_state_change
+            if last > since and now - last >= quiet:
+                return True
+            if now >= deadline:
+                logger.info(
+                    f"Not quiet after {timeout}s, still sending: "
+                    f"{self.recent_addresses()}"
+                )
+                return False
+            time.sleep(POLL_INTERVAL)
+
+    def wait_for_value(
+        self,
+        address: str,
+        predicate: Callable[[Any], bool],
+        timeout: float = 2.0,
+        refresh: Optional[Callable[[], None]] = None,
+        refresh_interval: float = 0.5,
+    ) -> bool:
+        """Wait until the cached value of an address satisfies a predicate
+
+        Args:
+            address: The OSC address
+            predicate: Called with the latest value, or None if not received
+            timeout: Maximum time to wait in seconds
+            refresh: Called every refresh_interval while waiting, for values
+                Bitwig only reports when asked
+            refresh_interval: Seconds between refresh calls
+
+        Returns:
+            True as soon as the predicate holds, False on timeout
+        """
+        now = time.monotonic()
+        deadline = now + timeout
+        next_refresh = now + refresh_interval
+        while True:
+            if predicate(self.received_messages.get(address)):
+                return True
+            now = time.monotonic()
+            if now >= deadline:
+                return False
+            if refresh and now >= next_refresh:
+                refresh()
+                next_refresh = now + refresh_interval
+            time.sleep(POLL_INTERVAL)
 
     def clear_messages(self) -> None:
         """Clear all stored messages"""

@@ -2,7 +2,7 @@
 Tests for the Bitwig MCP Server tools module.
 """
 
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -1106,6 +1106,8 @@ def _controller_with_messages(messages):
     controller = MagicMock()
     controller.client = MagicMock()
     controller.server.get_message.side_effect = messages.get
+    controller.server.wait_for_quiet.return_value = True
+    controller.server.recent_addresses.return_value = []
     return controller
 
 
@@ -1122,8 +1124,7 @@ async def test_execute_tool_list_tracks():
         }
     )
 
-    with patch("bitwig_mcp_server.mcp.tools.asyncio.sleep", AsyncMock()):
-        result = await execute_tool(controller, "list_tracks", {})
+    result = await execute_tool(controller, "list_tracks", {})
 
     controller.client.refresh.assert_called_once()
     text = result[0].text
@@ -1145,8 +1146,7 @@ async def test_execute_tool_list_tracks_beyond_old_32_limit():
         }
     )
 
-    with patch("bitwig_mcp_server.mcp.tools.asyncio.sleep", AsyncMock()):
-        result = await execute_tool(controller, "list_tracks", {})
+    result = await execute_tool(controller, "list_tracks", {})
 
     assert "Track 40: Late Track" in result[0].text
 
@@ -1163,8 +1163,7 @@ async def test_execute_tool_list_tracks_skips_deleted_track():
         }
     )
 
-    with patch("bitwig_mcp_server.mcp.tools.asyncio.sleep", AsyncMock()):
-        result = await execute_tool(controller, "list_tracks", {})
+    result = await execute_tool(controller, "list_tracks", {})
 
     assert "Stale Name" not in result[0].text
     assert "Track 3" not in result[0].text
@@ -1191,8 +1190,7 @@ async def test_execute_tool_list_tracks_empty():
     """list_tracks reports when no tracks are visible."""
     controller = _controller_with_messages({})
 
-    with patch("bitwig_mcp_server.mcp.tools.asyncio.sleep", AsyncMock()):
-        result = await execute_tool(controller, "list_tracks", {})
+    result = await execute_tool(controller, "list_tracks", {})
 
     assert result[0].text == "No tracks found"
 
@@ -1211,8 +1209,7 @@ async def test_execute_tool_get_track_info():
         }
     )
 
-    with patch("bitwig_mcp_server.mcp.tools.asyncio.sleep", AsyncMock()):
-        result = await execute_tool(controller, "get_track_info", {"track_index": 2})
+    result = await execute_tool(controller, "get_track_info", {"track_index": 2})
 
     controller.client.refresh.assert_called_once()
     text = result[0].text
@@ -1227,12 +1224,81 @@ async def test_execute_tool_get_track_info_errors():
     """get_track_info validates its argument and reports missing tracks."""
     controller = _controller_with_messages({})
 
-    with patch("bitwig_mcp_server.mcp.tools.asyncio.sleep", AsyncMock()):
-        result = await execute_tool(controller, "get_track_info", {})
-        assert "Missing required argument: track_index" in result[0].text
+    result = await execute_tool(controller, "get_track_info", {})
+    assert "Missing required argument: track_index" in result[0].text
 
-        result = await execute_tool(controller, "get_track_info", {"track_index": 0})
-        assert "Invalid track_index" in result[0].text
+    result = await execute_tool(controller, "get_track_info", {"track_index": 0})
+    assert "Invalid track_index" in result[0].text
 
-        result = await execute_tool(controller, "get_track_info", {"track_index": 5})
-        assert "Track 5 not found" in result[0].text
+    result = await execute_tool(controller, "get_track_info", {"track_index": 5})
+    assert "Track 5 not found" in result[0].text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("settled", [True, False])
+@pytest.mark.parametrize(
+    "name, arguments",
+    [("list_tracks", {}), ("get_track_info", {"track_index": 1})],
+)
+async def test_track_reads_note_when_bitwig_still_updating(name, arguments, settled):
+    """Track reads say so when Bitwig had not gone quiet in time."""
+    controller = _controller_with_messages({"/track/1/name": "Drums"})
+    controller.server.wait_for_quiet.return_value = settled
+
+    result = await execute_tool(controller, name, arguments)
+
+    note = "Note: Bitwig was still sending updates after 3s"
+    assert (note in result[0].text) is not settled
+    assert "Drums" in result[0].text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "name, argument, flag, command",
+    [
+        (
+            "set_track_record_arm",
+            "armed",
+            "recarm",
+            ("record armed", "record disarmed"),
+        ),
+        ("set_track_solo", "solo", "solo", ("solo enabled", "solo disabled")),
+    ],
+)
+@pytest.mark.parametrize("value", [True, False])
+async def test_track_flag_confirmation(name, argument, flag, command, value):
+    """Arm and solo report success only once Bitwig echoes the new value."""
+    controller = _controller_with_messages({})
+    arguments = {"track_index": 7, argument: value}
+    done = f"Track 7 {command[0] if value else command[1]}"
+
+    controller.server.wait_for_value.return_value = True
+    result = await execute_tool(controller, name, arguments)
+    assert result[0].text == done
+
+    address, predicate = controller.server.wait_for_value.call_args.args
+    assert address == f"/track/7/{flag}"
+    refresh = controller.server.wait_for_value.call_args.kwargs["refresh"]
+    assert refresh == controller.client.refresh
+    assert predicate(int(value))
+    assert not predicate(int(not value))
+    assert not predicate(None)
+
+    controller.server.wait_for_value.return_value = False
+    result = await execute_tool(controller, name, arguments)
+    assert result[0].text == (
+        f"{done} sent, but Bitwig did not confirm within 2s. The track may be "
+        "inactive (e.g. in a deactivated group) or Bitwig is lagging."
+    )
+
+
+@pytest.mark.asyncio
+async def test_still_updating_note_names_busy_addresses():
+    """A timed-out read lists what Bitwig was still sending."""
+    controller = _controller_with_messages({"/track/1/name": "Drums"})
+    controller.server.wait_for_quiet.return_value = False
+    controller.server.recent_addresses.return_value = [("/foo", 42), ("/bar", 17)]
+
+    result = await execute_tool(controller, "list_tracks", {})
+
+    assert result[0].text.endswith("Still sending: /foo (42), /bar (17)")
