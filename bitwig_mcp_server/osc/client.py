@@ -80,6 +80,34 @@ class BitwigOSCClient:
         """
         self.send("/refresh", 1)
 
+    # Actions and project
+    def run_action(self, slot: int) -> None:
+        """Fire one of the action slots configured in DrivenByMoss
+
+        DrivenByMoss runs Undo for a slot with no action mapped to it.
+
+        Args:
+            slot: Action slot number (1-20)
+
+        Raises:
+            InvalidParameterError: If slot is not an integer from 1 to 20
+            ConnectionError: If unable to send the command
+        """
+        if not isinstance(slot, int) or not 1 <= slot <= 20:
+            raise InvalidParameterError("slot", slot, "must be an integer from 1 to 20")
+        self.send(f"/action/{slot}", 1)
+
+    def set_audio_engine(self, active: bool) -> None:
+        """Turn the current project's audio engine on or off
+
+        Args:
+            active: True to activate the engine
+
+        Raises:
+            ConnectionError: If unable to send the command
+        """
+        self.send("/project/engine", 1 if active else 0)
+
     # Transport controls
     def play(self, state: Optional[bool] = None) -> None:
         """Control playback

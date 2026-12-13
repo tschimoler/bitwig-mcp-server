@@ -59,6 +59,30 @@ class Settings(BaseSettings):
         description="Track bank page size configured in DrivenByMoss OSC settings",
     )
 
+    # DrivenByMoss action slots
+    new_project_action_slot: int = Field(
+        default=1,
+        ge=1,
+        le=20,
+        description="DrivenByMoss action slot mapped to Bitwig's New project action",
+    )
+    activate_engine_action_slot: int = Field(
+        default=2,
+        ge=0,
+        le=20,
+        description=(
+            "DrivenByMoss action slot mapped to Bitwig's Activate Engine for Project "
+            "action. 0 if not mapped, to send /project/engine instead"
+        ),
+    )
+    mapped_action_slots: list[int] = Field(
+        default_factory=lambda: list(range(1, 17)),
+        description=(
+            "Action slots that have an action mapped in DrivenByMoss, as a JSON list. "
+            "Other slots are refused because they run Undo"
+        ),
+    )
+
     # MCP settings
     mcp_port: int = Field(
         default=8080, description="Port for MCP server HTTP/SSE transport"
