@@ -90,6 +90,18 @@ The Bitwig MCP Server provides the following tools:
 
 - **set_device_parameter**: Set a device parameter value (0-128)
 
+### Project and Actions
+
+- **new_project**: Open a new project from Bitwig's default template and turn its audio engine on
+- **run_action**: Run a DrivenByMoss action slot (1-20)
+
+In DrivenByMoss's OSC settings, set Action 1 to Bitwig's "New project" action and
+Action 2 to "Activate Engine for Project". In Bitwig, turn on "Use a template for new
+projects". **A slot with no action mapped runs Undo**, so only slots listed in
+`BITWIG_MCP_MAPPED_ACTION_SLOTS` (a JSON list, default 1-16) are run. Change the slot
+numbers with `BITWIG_MCP_NEW_PROJECT_ACTION_SLOT` and
+`BITWIG_MCP_ACTIVATE_ENGINE_ACTION_SLOT` (0 sends `/project/engine` instead).
+
 ### Information
 
 - **get_project_info**: Get information about the current Bitwig project
