@@ -1,8 +1,8 @@
 """Tests for the browser_indexer module"""
 
-import os
 import tempfile
-from unittest.mock import MagicMock, patch
+from collections.abc import Iterator
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 import requests
@@ -22,6 +22,15 @@ def temp_index_dir():
     """Create temporary directory for test index"""
     with tempfile.TemporaryDirectory() as tmpdir:
         yield tmpdir
+
+
+@pytest.fixture
+def no_sleep() -> Iterator[None]:
+    """Skip the indexer's real waits on Bitwig"""
+    with patch(
+        "bitwig_mcp_server.utils.browser_indexer.asyncio.sleep", new=AsyncMock()
+    ):
+        yield
 
 
 @pytest.fixture
@@ -172,7 +181,7 @@ def test_create_search_text(temp_index_dir):
             type="Instrument",
             category="Synthesizer",
             creator="Bitwig",
-            tags=["analog", "polyphonic"],
+            tags="analog, polyphonic",
             description="A polyphonic synthesizer with analog character",
         ),
         index=1,
@@ -192,22 +201,39 @@ def test_create_search_text(temp_index_dir):
 
 @pytest.mark.asyncio
 async def test_navigate_to_everything_tab(mock_osc_controller):
-    """Test navigating to the Everything browser tab"""
-    # Create indexer with mock controller
+    """An already-open browser on the Everything tab is left alone"""
     indexer = BitwigBrowserIndexer(persistent_dir=tempfile.mkdtemp())
     indexer.controller = mock_osc_controller
     indexer.client = mock_osc_controller.client
 
-    # Test navigating to Everything tab
     result = await indexer.navigate_to_everything_tab()
 
-    # Check that the function succeeded and the browser was opened
     assert result is True
-    indexer.client.browse_for_device.assert_called_once_with("after")
+    indexer.client.browse_for_device.assert_not_called()
 
 
 @pytest.mark.asyncio
-async def test_collect_browser_metadata(mock_osc_controller):
+async def test_navigate_to_everything_tab_opens_closed_browser(
+    no_sleep: None,
+) -> None:
+    """A closed browser is opened before looking at the tab"""
+    state = {"/browser/isActive": False, "/browser/tab": "Result"}
+    controller = MagicMock()
+    controller.server.get_message = state.get
+    controller.client.browse_for_device.side_effect = lambda _: state.update(
+        {"/browser/isActive": True}
+    )
+    indexer = BitwigBrowserIndexer(persistent_dir=tempfile.mkdtemp())
+    vars(indexer).update(controller=controller, client=controller.client)
+
+    result = await indexer.navigate_to_everything_tab()
+
+    assert result is True
+    controller.client.browse_for_device.assert_called_once_with("after")
+
+
+@pytest.mark.asyncio
+async def test_collect_browser_metadata(mock_osc_controller, no_sleep):
     """Test collecting metadata from the browser"""
     # Create indexer with mock controller
     indexer = BitwigBrowserIndexer(persistent_dir=tempfile.mkdtemp())
@@ -227,7 +253,33 @@ async def test_collect_browser_metadata(mock_osc_controller):
 
 
 @pytest.mark.asyncio
-async def test_collect_browser_metadata_with_pagination():
+async def test_collect_browser_metadata_ignores_filter_wildcard(
+    no_sleep: None,
+) -> None:
+    """A selected "any" entry says nothing about the device"""
+    state = {
+        "/browser/result/1/exists": True,
+        "/browser/result/1/name": "Polysynth",
+        "/browser/result/2/exists": False,
+        "/browser/filter/1/exists": True,
+        "/browser/filter/1/name": "Category",
+        "/browser/filter/1/wildcard": "Any Category (all)",
+        "/browser/filter/1/item/1/isSelected": True,
+        "/browser/filter/1/item/1/name": "Any Category (all)",
+    }
+    controller = MagicMock()
+    controller.server.get_message = state.get
+    indexer = BitwigBrowserIndexer(persistent_dir=tempfile.mkdtemp())
+    vars(indexer).update(controller=controller, client=controller.client)
+
+    with patch.object(indexer, "navigate_to_everything_tab", return_value=True):
+        browser_items = await indexer.collect_browser_metadata()
+
+    assert browser_items[0].metadata["category"] == "Unknown"
+
+
+@pytest.mark.asyncio
+async def test_collect_browser_metadata_with_pagination(no_sleep):
     """Test collecting metadata from the browser with pagination"""
     # Create a more complex mock controller for pagination testing
     mock_controller = MagicMock()
@@ -340,23 +392,21 @@ async def test_collect_browser_metadata_with_pagination():
     assert browser_items[22].metadata["category"] == "Effect"
     assert browser_items[22].metadata["creator"] == "Bitwig"
 
-    # Verify we advanced to page 2, but didn't try page 3 since we can detect
-    # the last page by having fewer than 16 items
-    assert current_page[0] == 1
-
-    # This is correct behavior - our implementation detects that page 2 is the last page
-    # because it has fewer than 16 items, so it doesn't advance to page 3
+    # A partial page doesn't end collection (page sizes vary), so it also
+    # advances to page 3 and stops because that one is empty
+    assert current_page[0] == 2
 
 
 @pytest.mark.asyncio
-async def test_index_browser_content(temp_index_dir):
+async def test_index_browser_content(temp_index_dir, no_sleep):
     """Test indexing browser content"""
     # Create indexer
     indexer = BitwigBrowserIndexer(persistent_dir=temp_index_dir)
 
     # Mock controller initialization to succeed
     async def mock_init_controller():
-        indexer.client = MagicMock()
+        controller = MagicMock()
+        vars(indexer).update(controller=controller, client=controller.client)
         return True
 
     # Create sample devices
@@ -368,7 +418,7 @@ async def test_index_browser_content(temp_index_dir):
                 type="Instrument",
                 category="Synthesizer",
                 creator="Bitwig",
-                tags=["analog", "polyphonic"],
+                tags="analog, polyphonic",
                 description=None,
             ),
             index=1,
@@ -380,7 +430,7 @@ async def test_index_browser_content(temp_index_dir):
                 type="Instrument",
                 category="Synthesizer",
                 creator="Bitwig",
-                tags=["fm", "digital"],
+                tags="fm, digital",
                 description=None,
             ),
             index=2,
@@ -390,7 +440,14 @@ async def test_index_browser_content(temp_index_dir):
     # Mock all necessary methods
     with patch.object(
         indexer, "initialize_controller", side_effect=mock_init_controller
+    ), patch.object(indexer, "check_total_browser_items", return_value=0), patch.object(
+        indexer, "navigate_browser_tabs", return_value=["Instruments"]
+    ), patch(
+        "bitwig_mcp_server.utils.browser_indexer.setup_browser_contexts",
+        return_value={},
     ), patch.object(
+        indexer, "navigate_to_tab", return_value=True
+    ) as mock_navigate_to_tab, patch.object(
         indexer, "collect_browser_metadata", return_value=devices
     ), patch.object(
         indexer, "create_embedding", return_value=[0.1, 0.2, 0.3]
@@ -402,6 +459,7 @@ async def test_index_browser_content(temp_index_dir):
 
         # Check method calls
         indexer.initialize_controller.assert_called_once()
+        mock_navigate_to_tab.assert_called_once_with("Instruments")
         indexer.collect_browser_metadata.assert_called_once()
         assert indexer.create_embedding.call_count == 2  # Called for each device
         indexer.collection.add.assert_called_once()
@@ -483,70 +541,28 @@ def test_search_devices(temp_index_dir):
 @pytest.mark.asyncio
 async def test_build_index(temp_index_dir):
     """Test the build_index utility function"""
-    # Mock the BitwigBrowserIndexer class and the makedirs function
+    mock_indexer = MagicMock()
+    mock_indexer.initialize_controller = AsyncMock(return_value=True)
+    mock_indexer.index_browser_content = AsyncMock()
+    mock_indexer.close_controller = AsyncMock()
+    mock_indexer.get_device_count.return_value = 2
+    mock_indexer.get_collection_stats.return_value = {"count": 2}
+
     with patch(
-        "bitwig_mcp_server.utils.browser_indexer.BitwigBrowserIndexer"
-    ) as mock_indexer_class, patch("os.makedirs") as mock_makedirs:
-        # Create a mock indexer with async methods properly mocked
-        mock_indexer = MagicMock()
+        "bitwig_mcp_server.utils.browser_indexer.BitwigBrowserIndexer",
+        return_value=mock_indexer,
+    ) as mock_indexer_class, patch(
+        "bitwig_mcp_server.utils.browser_indexer.setup_browser_contexts",
+        new=AsyncMock(return_value={}),
+    ):
+        result = await build_index(persistent_dir=temp_index_dir)
 
-        # Mock async method with a coroutine
-        async def mock_index_content():
-            return None
-
-        mock_indexer.index_browser_content = mock_index_content
-        mock_indexer.get_device_count = MagicMock(return_value=2)
-        mock_indexer.get_collection_stats = MagicMock(
-            return_value={
-                "count": 2,
-                "categories": ["Synthesizer"],
-                "types": ["Instrument"],
-                "creators": ["Bitwig"],
-            }
-        )
-
-        # Set up the mock indexer class to return our mock
-        mock_indexer_class.return_value = mock_indexer
-
-        # Override build_index with a function we can test
-        async def test_build(persistent_dir=None):
-            """Test version of build_index that uses our mocks"""
-            if persistent_dir is None:
-                persistent_dir = os.path.join(
-                    os.path.dirname(os.path.dirname(os.path.dirname(__file__))),
-                    "data",
-                    "browser_index",
-                )
-
-            # Ensure directory exists
-            os.makedirs(persistent_dir, exist_ok=True)
-
-            indexer = mock_indexer_class(persistent_dir=persistent_dir)
-
-            try:
-                await indexer.index_browser_content()
-
-                if indexer.get_device_count() > 0:
-                    # Get statistics (not used in test but included in the mocked behavior)
-                    _ = indexer.get_collection_stats()
-
-            except Exception:
-                return None
-
-            return indexer
-
-        # Patch the build_index function and call our test version
-        with patch(
-            "bitwig_mcp_server.utils.browser_indexer.build_index",
-            side_effect=test_build,
-        ):
-            result = await build_index(persistent_dir=temp_index_dir)
-
-            # Check results
-            assert result == mock_indexer
-            mock_makedirs.assert_called_once_with(temp_index_dir, exist_ok=True)
-            mock_indexer.get_device_count.assert_called_once()
-            mock_indexer.get_collection_stats.assert_called_once()
+    assert result is mock_indexer
+    mock_indexer_class.assert_called_once_with(persistent_dir=temp_index_dir)
+    mock_indexer.initialize_controller.assert_awaited_once()
+    mock_indexer.index_browser_content.assert_awaited_once()
+    mock_indexer.get_collection_stats.assert_called_once()
+    mock_indexer.close_controller.assert_awaited_once()
 
 
 class TestDeviceDescriptionScraper:
