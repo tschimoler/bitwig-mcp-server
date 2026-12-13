@@ -162,7 +162,7 @@ def get_bitwig_tools() -> List[Tool]:
         ),
         Tool(
             name="set_track_volume",
-            description="Set the volume of a track",
+            description="Set the volume of a track. Requires Bitwig Settings → Controllers → Takeover Mode = Immediate; in pickup modes Bitwig ignores the value.",
             inputSchema={
                 "type": "object",
                 "properties": {
@@ -180,7 +180,7 @@ def get_bitwig_tools() -> List[Tool]:
         ),
         Tool(
             name="set_track_send_volume",
-            description="Set the send level from a track to a send channel",
+            description="Set the send level from a track to a send channel. Requires Bitwig Settings → Controllers → Takeover Mode = Immediate; in pickup modes Bitwig ignores the value.",
             inputSchema={
                 "type": "object",
                 "properties": {
@@ -224,7 +224,7 @@ def get_bitwig_tools() -> List[Tool]:
         ),
         Tool(
             name="set_track_pan",
-            description="Set the pan of a track",
+            description="Set the pan of a track. Requires Bitwig Settings → Controllers → Takeover Mode = Immediate; in pickup modes Bitwig ignores the value.",
             inputSchema={
                 "type": "object",
                 "properties": {
@@ -529,7 +529,7 @@ def get_bitwig_tools() -> List[Tool]:
         ),
         Tool(
             name="set_device_parameter",
-            description="Set value of a device parameter",
+            description="Set value of a device parameter. Requires Bitwig Settings → Controllers → Takeover Mode = Immediate; in pickup modes Bitwig ignores the value.",
             inputSchema={
                 "type": "object",
                 "properties": {

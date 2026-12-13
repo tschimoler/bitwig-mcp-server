@@ -50,6 +50,7 @@ uv sync
 5. Click "Add Controller" and select "Open Sound Control" and "OSC"
 6. Configure the receive port (default: 8000) and send port (default: 9000)
 7. Enable the controller
+8. Set Settings > Controllers > Takeover Mode to **Immediate**. In pickup modes, Bitwig ignores the absolute values the server sends, so volume, pan, send and device-parameter commands have no effect. Arm, mute and other switch commands are not affected.
 
 ### 2. Run the Bitwig MCP Server
 
