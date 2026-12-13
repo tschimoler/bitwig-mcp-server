@@ -10,8 +10,10 @@ to extract it properly via OSC.
 import asyncio
 import argparse
 import logging
-import sys
 from typing import Dict, List, Optional, Tuple, Any
+
+from bitwig_mcp_server.osc.controller import BitwigOSCController
+from bitwig_mcp_server.settings import Settings
 
 # Set up logging
 logging.basicConfig(
@@ -20,12 +22,6 @@ logging.basicConfig(
     handlers=[logging.StreamHandler()],
 )
 logger = logging.getLogger("filter_browser_entities")
-
-# Add parent directory to path so we can import our modules
-sys.path.append("..")
-
-from bitwig_mcp_server.osc.controller import BitwigOSCController
-from bitwig_mcp_server.settings import Settings
 
 
 async def verify_bitwig_connection() -> Tuple[bool, Optional[BitwigOSCController]]:
