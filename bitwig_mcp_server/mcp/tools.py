@@ -799,6 +799,16 @@ _STILL_UPDATING_NOTE = (
 )
 
 
+def _incomplete_note(controller: BitwigOSCController) -> str:
+    """The note for a read that timed out, naming what Bitwig was still sending."""
+    note = _STILL_UPDATING_NOTE
+    busy = controller.server.recent_addresses()
+    if busy:
+        listed = ", ".join(f"{address} ({count})" for address, count in busy)
+        note += f" Still sending: {listed}"
+    return note
+
+
 async def _refresh_state(controller: BitwigOSCController) -> bool:
     """Ask Bitwig to resend its full state and wait for it to finish arriving.
 
@@ -812,11 +822,17 @@ async def _refresh_state(controller: BitwigOSCController) -> bool:
 async def _confirm_track_flag(
     controller: BitwigOSCController, track_index: int, flag: str, expected: bool
 ) -> bool:
-    """Wait for Bitwig to report a track's on/off flag as the expected value."""
+    """Wait for Bitwig to report a track's on/off flag as the expected value.
+
+    Bitwig does not always push the change by itself, so keep asking with /refresh.
+    A cached value that already matches confirms at once, without hearing from
+    Bitwig (e.g. disarming a track last seen as not armed).
+    """
     return await asyncio.to_thread(
         controller.server.wait_for_value,
         f"/track/{track_index}/{flag}",
         lambda v: v is not None and bool(v) == expected,
+        refresh=controller.client.refresh,
     )
 
 
@@ -1030,7 +1046,7 @@ async def execute_tool(
             settled = await _refresh_state(controller)
             text = _read_tracks_resource(controller)
             if not settled:
-                text += _STILL_UPDATING_NOTE
+                text += _incomplete_note(controller)
             return [TextContent(type="text", text=text)]
 
         elif name == "get_track_info":
@@ -1047,7 +1063,7 @@ async def execute_tool(
             sends = _read_track_sends_resource(controller, track_index)
             text = f"{info}\n\n{sends}"
             if not settled:
-                text += _STILL_UPDATING_NOTE
+                text += _incomplete_note(controller)
             return [TextContent(type="text", text=text)]
 
         elif name == "select_track":

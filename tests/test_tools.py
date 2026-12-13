@@ -1107,6 +1107,7 @@ def _controller_with_messages(messages):
     controller.client = MagicMock()
     controller.server.get_message.side_effect = messages.get
     controller.server.wait_for_quiet.return_value = True
+    controller.server.recent_addresses.return_value = []
     return controller
 
 
@@ -1277,6 +1278,8 @@ async def test_track_flag_confirmation(name, argument, flag, command, value):
 
     address, predicate = controller.server.wait_for_value.call_args.args
     assert address == f"/track/7/{flag}"
+    refresh = controller.server.wait_for_value.call_args.kwargs["refresh"]
+    assert refresh == controller.client.refresh
     assert predicate(int(value))
     assert not predicate(int(not value))
     assert not predicate(None)
@@ -1287,3 +1290,15 @@ async def test_track_flag_confirmation(name, argument, flag, command, value):
         f"{done} sent, but Bitwig did not confirm within 2s. The track may be "
         "inactive (e.g. in a deactivated group) or Bitwig is lagging."
     )
+
+
+@pytest.mark.asyncio
+async def test_still_updating_note_names_busy_addresses():
+    """A timed-out read lists what Bitwig was still sending."""
+    controller = _controller_with_messages({"/track/1/name": "Drums"})
+    controller.server.wait_for_quiet.return_value = False
+    controller.server.recent_addresses.return_value = [("/foo", 42), ("/bar", 17)]
+
+    result = await execute_tool(controller, "list_tracks", {})
+
+    assert result[0].text.endswith("Still sending: /foo (42), /bar (17)")
