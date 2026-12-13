@@ -1350,11 +1350,26 @@ async def test_check_levels_explicit_tracks_and_no_data():
 
     assert text == 'Track 4 "Synth 4": NO DATA\n1 track: 1 NO DATA'
     sleep.assert_awaited_once_with(0.5)
+    controller.client.refresh.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_check_levels_refreshes_for_uncached_track():
+    messages = {}
+    controller = _controller_with_messages(messages)
+    controller.client.refresh.side_effect = lambda: messages.update(
+        {"/track/1/name": "Drums"}
+    )
+    controller.server.stop_meter_capture.return_value = {"/track/1/vu": [50]}
+
+    text, _ = await _run_check_levels(controller, {"track_indices": [1]})
+
+    assert text.startswith('Track 1 "Drums": peak 50')
     controller.client.refresh.assert_called_once()
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("peak,status", [(3, "SILENT"), (4, "OK"), (118, "HOT")])
+@pytest.mark.parametrize("peak,status", [(10, "SILENT"), (11, "OK"), (118, "HOT")])
 async def test_check_levels_thresholds(peak, status):
     controller = _levels_controller({"/track/1/vu": [peak]})
 

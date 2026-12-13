@@ -61,7 +61,7 @@ class Settings(BaseSettings):
 
     # check_levels thresholds, on the 0-128 VU scale
     level_silent_threshold: int = Field(
-        default=3,
+        default=10,
         description="Peak VU at or below this is SILENT (0-128 scale, provisional)",
     )
     level_hot_threshold: int = Field(

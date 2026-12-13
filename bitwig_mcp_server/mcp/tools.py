@@ -904,9 +904,8 @@ async def _check_levels(
             "Invalid track_indices: must be a non-empty list of positive integers"
         )
 
-    # Also makes Bitwig resend every meter, so the cached values are current
-    settled = await _refresh_state(controller)
     get = controller.server.get_message
+    settled = True
 
     def exists(index: int) -> bool:
         return get(f"/track/{index}/exists") not in (0, False) and bool(
@@ -914,6 +913,8 @@ async def _check_levels(
         )
 
     if indices is None:
+        # Only finding the armed tracks needs fresh state
+        settled = await _refresh_state(controller)
         indices = [
             i
             for i in range(1, get_settings().track_bank_size + 1)
@@ -924,6 +925,9 @@ async def _check_levels(
             return text if settled else text + _incomplete_note(controller)
     else:
         indices = list(dict.fromkeys(indices))
+        # Just after connecting, the cache may not hold every track yet
+        if not all(exists(i) for i in indices):
+            settled = await _refresh_state(controller)
         for i in indices:
             if not exists(i):
                 raise ValueError(f"Track {i} not found")
