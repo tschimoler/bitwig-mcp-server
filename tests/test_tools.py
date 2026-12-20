@@ -1424,8 +1424,8 @@ async def test_run_action():
         ({"slot": "3"}, "Invalid slot"),
         ({"slot": True}, "Invalid slot"),
         (
-            {"slot": 17},
-            "Action slot 17 isn't listed as mapped. Unmapped slots default to Undo "
+            {"slot": 18},
+            "Action slot 18 isn't listed as mapped. Unmapped slots default to Undo "
             "in DrivenByMoss. Map it, then add it to BITWIG_MCP_MAPPED_ACTION_SLOTS.",
         ),
     ],
