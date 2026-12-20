@@ -125,6 +125,10 @@ class Settings(BaseSettings):
         description="Seconds to wait after focusing the track header area",
     )
 
+    hide_tracks_delay: float = Field(
+        default=0.5, ge=0, description="Seconds to wait before hiding tracks again"
+    )
+
     # MCP settings
     mcp_port: int = Field(
         default=8080, description="Port for MCP server HTTP/SSE transport"

@@ -433,9 +433,10 @@ def get_bitwig_tools() -> List[Tool]:
         Tool(
             name="activate_track",
             description=(
-                "Activate a track, including one hidden because it is deactivated. "
-                "Brings Bitwig to the front (macOS only). The result can't be "
-                "confirmed yet."
+                "Activate a track, including one hidden because it is deactivated."
+                " Brings Bitwig to the front (macOS only), so Bitwig must be "
+                "a window on the same desktop as Claude, not in a full-screen space. "
+                "The result can't be confirmed yet."
             ),
             inputSchema={
                 "type": "object",
@@ -454,9 +455,10 @@ def get_bitwig_tools() -> List[Tool]:
         Tool(
             name="deactivate_track",
             description=(
-                "Deactivate a track, including one hidden because it is deactivated. "
-                "Brings Bitwig to the front (macOS only). The result can't be "
-                "confirmed yet."
+                "Deactivate a track, including one hidden because it is deactivated."
+                " Disarms it first. Brings Bitwig to the front (macOS only), so Bitwig must be "
+                "a window on the same desktop as Claude, not in a full-screen space. "
+                "The result can't be confirmed yet."
             ),
             inputSchema={
                 "type": "object",
@@ -1212,9 +1214,10 @@ async def _set_track_active(
             get(f"/track/{track_index}/name")
         )
 
+    verb = "Activate" if active else "Deactivate"
     async with _action_lock:
-        await bring_bitwig_to_front()
-        await asyncio.sleep(settings.bring_to_front_delay)
+        # Nothing is sent unless Bitwig is in front, so the toggle stays in step
+        await bring_bitwig_to_front(verb)
 
         # A toggle: the finally block sends it again to hide the tracks
         controller.client.run_action(_TOGGLE_DEACTIVATED_TRACKS_SLOT)
@@ -1232,13 +1235,28 @@ async def _set_track_active(
             # Read now: the index only means this track while all are showing
             track_name = get(f"/track/{track_index}/name")
 
+            if not active:
+                # Selecting can arm a track, and arm can't be cleared once it's
+                # deactivated
+                controller.client.set_track_record_arm(track_index, False)
+                if not await _confirm_track_flag(
+                    controller, track_index, "recarm", False
+                ):
+                    raise ValueError(
+                        f"Bitwig didn't confirm that track {track_index} is disarmed, "
+                        "so it wasn't deactivated"
+                    )
+
             controller.client.run_action(_FOCUS_TRACK_HEADERS_SLOT)
             await asyncio.sleep(settings.focus_track_header_delay)
             controller.client.run_action(action_slot)
         finally:
-            controller.client.run_action(_TOGGLE_DEACTIVATED_TRACKS_SLOT)
+            # Bitwig can drop an action sent right after the previous one
+            try:
+                await asyncio.sleep(settings.hide_tracks_delay)
+            finally:
+                controller.client.run_action(_TOGGLE_DEACTIVATED_TRACKS_SLOT)
 
-    verb = "Activate" if active else "Deactivate"
     return (
         f'{verb} sent to track {track_index} ("{track_name}"). '
         "The server can't confirm whether a track is active yet (PRU-12); check Bitwig."

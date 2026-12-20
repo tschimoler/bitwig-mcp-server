@@ -1691,19 +1691,38 @@ async def test_list_tracks_waits_for_the_last_slot_of_a_full_bank(monkeypatch):
     assert "Track 2: Bass" in result[0].text
 
 
-def _track_active_controller(monkeypatch, returncode=0, stderr=b""):
-    """Controller, osascript and sleep fakes that record calls in one list."""
+def _track_active_controller(
+    monkeypatch, returncode=0, stderr=b"", frontmost=(b"true",), disarms=True
+):
+    """Controller, osascript and sleep fakes that record calls in one list.
+
+    frontmost holds the answer to each frontmost check; the last one repeats.
+    """
     calls = []
+    answers = list(frontmost)
     controller = _controller_with_messages(
-        {"/track/1/exists": 1, "/track/1/name": "Grandmother"}
+        {
+            "/track/1/exists": 1,
+            "/track/1/name": "Grandmother",
+            # What Bitwig reports after the disarm is sent
+            "/track/1/recarm": 0 if disarms else 1,
+        }
+    )
+    controller.client.set_track_record_arm.side_effect = lambda i, armed: calls.append(
+        f"arm {i} {armed}"
     )
     controller.client.run_action.side_effect = lambda slot: calls.append(slot)
     controller.client.select_track.side_effect = lambda i: calls.append(f"select {i}")
 
     async def osascript(*args, **kwargs):
-        calls.append("front")
+        output = b""
+        if "frontmost" in args[2]:
+            calls.append("check")
+            output = answers.pop(0) if len(answers) > 1 else answers[0]
+        else:
+            calls.append("front")
         process = MagicMock(returncode=returncode)
-        process.communicate = AsyncMock(return_value=(None, stderr))
+        process.communicate = AsyncMock(return_value=(output, stderr))
         return process
 
     monkeypatch.setattr(
@@ -1729,16 +1748,20 @@ async def test_set_track_active(monkeypatch, tool, verb, slot):
         f'{verb} sent to track 1 ("Grandmother"). The server can\'t confirm whether '
         "a track is active yet (PRU-12); check Bitwig."
     )
+    disarm = [] if slot == 5 else ["arm 1 False"]
     assert calls == [
         "front",
         "sleep 0.5",
+        "check",
         17,
         "sleep 0.3",
         "select 1",
         "sleep 0.3",
+        *disarm,
         16,
         "sleep 1.0",
         slot,
+        "sleep 0.5",
         17,
     ]
 
@@ -1828,3 +1851,46 @@ async def test_set_track_active_invalid_arguments(monkeypatch, arguments):
 
     assert "track_index" in result[0].text
     assert calls == []
+
+
+@pytest.mark.asyncio
+async def test_set_track_active_waits_for_frontmost(monkeypatch):
+    """The frontmost check is retried before giving up."""
+    controller, calls = _track_active_controller(
+        monkeypatch, frontmost=(b"false", b"true\n")
+    )
+
+    result = await execute_tool(controller, "activate_track", {"track_index": 1})
+
+    assert result[0].text.startswith("Activate sent")
+    assert calls[:6] == ["front", "sleep 0.5", "check", "sleep 0.1", "check", 17]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "tool, verb", [("activate_track", "Activate"), ("deactivate_track", "Deactivate")]
+)
+async def test_set_track_active_not_frontmost(monkeypatch, tool, verb):
+    """Nothing is sent to Bitwig if it doesn't come to the front."""
+    controller, calls = _track_active_controller(monkeypatch, frontmost=(b"false",))
+
+    result = await execute_tool(controller, tool, {"track_index": 1})
+
+    assert result[0].text == (
+        f"Error: Bitwig didn't come to the front, so {verb} would be ignored. Put "
+        "Bitwig in a window on the same desktop as Claude (not full screen) and try "
+        "again."
+    )
+    assert calls.count("check") == 6
+    assert not controller.client.mock_calls
+
+
+@pytest.mark.asyncio
+async def test_deactivate_track_unconfirmed_disarm(monkeypatch):
+    """A track that may still be armed is not deactivated."""
+    controller, calls = _track_active_controller(monkeypatch, disarms=False)
+
+    result = await execute_tool(controller, "deactivate_track", {"track_index": 1})
+
+    assert "disarmed, so it wasn't deactivated" in result[0].text
+    assert [c for c in calls if isinstance(c, int)] == [17, 17]
