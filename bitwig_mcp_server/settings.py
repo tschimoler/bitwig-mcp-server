@@ -105,6 +105,26 @@ class Settings(BaseSettings):
         ),
     )
 
+    # activate_track and deactivate_track
+    bitwig_app_name: str = Field(
+        default="Bitwig Studio",
+        description="macOS application name, used to bring Bitwig to the front",
+    )
+    bring_to_front_delay: float = Field(
+        default=0.5, ge=0, description="Seconds to wait after bringing Bitwig forward"
+    )
+    show_tracks_delay: float = Field(
+        default=0.3, ge=0, description="Seconds to wait after showing hidden tracks"
+    )
+    select_track_delay: float = Field(
+        default=0.3, ge=0, description="Seconds to wait after selecting the track"
+    )
+    focus_track_header_delay: float = Field(
+        default=1.0,
+        ge=0,
+        description="Seconds to wait after focusing the track header area",
+    )
+
     # MCP settings
     mcp_port: int = Field(
         default=8080, description="Port for MCP server HTTP/SSE transport"
