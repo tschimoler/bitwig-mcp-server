@@ -98,7 +98,7 @@ The Bitwig MCP Server provides the following tools:
 In DrivenByMoss's OSC settings, set Action 1 to Bitwig's "New project" action and
 Action 2 to "Activate Engine for Project". In Bitwig, turn on "Use a template for new
 projects". **A slot with no action mapped runs Undo**, so only slots listed in
-`BITWIG_MCP_MAPPED_ACTION_SLOTS` (a JSON list, default 1-16) are run. Change the slot
+`BITWIG_MCP_MAPPED_ACTION_SLOTS` (a JSON list, default 1-17) are run. Change the slot
 numbers with `BITWIG_MCP_NEW_PROJECT_ACTION_SLOT` and
 `BITWIG_MCP_ACTIVATE_ENGINE_ACTION_SLOT` (0 sends `/project/engine` instead).
 

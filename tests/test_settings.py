@@ -121,7 +121,7 @@ def test_action_slot_settings():
     settings = Settings()
     assert settings.new_project_action_slot == 1
     assert settings.activate_engine_action_slot == 2
-    assert settings.mapped_action_slots == list(range(1, 17))
+    assert settings.mapped_action_slots == list(range(1, 18))
 
     with patch.dict(os.environ, {"BITWIG_MCP_MAPPED_ACTION_SLOTS": "[1, 2]"}):
         assert Settings().mapped_action_slots == [1, 2]

@@ -76,7 +76,7 @@ class Settings(BaseSettings):
         ),
     )
     mapped_action_slots: list[int] = Field(
-        default_factory=lambda: list(range(1, 17)),
+        default_factory=lambda: list(range(1, 18)),
         description=(
             "Action slots that have an action mapped in DrivenByMoss, as a JSON list. "
             "Other slots are refused because they run Undo"
