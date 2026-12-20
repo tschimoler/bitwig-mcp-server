@@ -115,25 +115,6 @@ def test_wait_for_quiet_timeout_logs_busy_addresses(server, caplog):
     assert "still sending: [('/foo', 1)]" in caplog.text
 
 
-def test_wait_for_value_refreshes_until_value_arrives(server):
-    calls = []
-
-    def refresh():
-        # Bitwig only reports the value on the second request
-        calls.append(1)
-        if len(calls) == 2:
-            server._default_handler("/track/1/recarm", 1)
-
-    assert server.wait_for_value(
-        "/track/1/recarm",
-        lambda v: v == 1,
-        timeout=1.0,
-        refresh=refresh,
-        refresh_interval=0.05,
-    )
-    assert len(calls) == 2
-
-
 def test_wait_for_address_after_late_message(server):
     since = time.monotonic()
     timer = threading.Timer(0.05, server._default_handler, ("/track/1/exists", 1))

@@ -331,8 +331,6 @@ class BitwigOSCServer:
         address: str,
         predicate: Callable[[Any], bool],
         timeout: float = 2.0,
-        refresh: Optional[Callable[[], None]] = None,
-        refresh_interval: float = 0.5,
     ) -> bool:
         """Wait until the cached value of an address satisfies a predicate
 
@@ -340,26 +338,13 @@ class BitwigOSCServer:
             address: The OSC address
             predicate: Called with the latest value, or None if not received
             timeout: Maximum time to wait in seconds
-            refresh: Called every refresh_interval while waiting, for values
-                Bitwig only reports when asked
-            refresh_interval: Seconds between refresh calls
 
         Returns:
             True as soon as the predicate holds, False on timeout
         """
-        now = time.monotonic()
-        deadline = now + timeout
-        next_refresh = now + refresh_interval
-        while True:
-            if predicate(self.received_messages.get(address)):
-                return True
-            now = time.monotonic()
-            if now >= deadline:
-                return False
-            if refresh and now >= next_refresh:
-                refresh()
-                next_refresh = now + refresh_interval
-            time.sleep(POLL_INTERVAL)
+        return self.wait_until(
+            lambda: predicate(self.received_messages.get(address)), timeout
+        )
 
     def clear_messages(self) -> None:
         """Clear all stored messages"""

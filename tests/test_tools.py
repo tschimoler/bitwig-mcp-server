@@ -2,6 +2,7 @@
 Tests for the Bitwig MCP Server tools module.
 """
 
+import threading
 import time
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -1276,30 +1277,74 @@ async def test_track_reads_note_when_bitwig_still_updating(name, arguments, sett
     ],
 )
 @pytest.mark.parametrize("value", [True, False])
-async def test_track_flag_confirmation(name, argument, flag, command, value):
+async def test_track_flag_confirmation(
+    monkeypatch, name, argument, flag, command, value
+):
     """Arm and solo report success only once Bitwig echoes the new value."""
-    controller = _controller_with_messages({})
+    monkeypatch.setenv("BITWIG_MCP_CONFIRM_TIMEOUT", "0.2")
+    address = f"/track/7/{flag}"
+    last_field = "/track/7/recordQuantization"
     arguments = {"track_index": 7, argument: value}
     done = f"Track 7 {command[0] if value else command[1]}"
+    old = {address: int(not value)}
 
-    controller.server.wait_for_value.return_value = True
+    controller = _refreshing_controller(old, {address: int(value), last_field: "OFF"})
     result = await execute_tool(controller, name, arguments)
     assert result[0].text == done
+    controller.client.refresh.assert_called_once()
 
-    address, predicate = controller.server.wait_for_value.call_args.args
-    assert address == f"/track/7/{flag}"
-    refresh = controller.server.wait_for_value.call_args.kwargs["refresh"]
-    assert refresh == controller.client.refresh
-    assert predicate(int(value))
-    assert not predicate(int(not value))
-    assert not predicate(None)
-
-    controller.server.wait_for_value.return_value = False
-    result = await execute_tool(controller, name, arguments)
+    # Never confirmed: one retry, not a refresh every poll
+    controller = _refreshing_controller(old, {**old, last_field: "OFF"})
+    with patch("bitwig_mcp_server.mcp.tools._FLAG_RETRY_DELAY", 0.05):
+        result = await execute_tool(controller, name, arguments)
     assert result[0].text == (
-        f"{done} sent, but Bitwig did not confirm within 2s. The track may be "
+        f"{done} sent, but Bitwig did not confirm within 0.2s. The track may be "
         "inactive (e.g. in a deactivated group) or Bitwig is lagging."
     )
+    assert controller.client.refresh.call_count == 2
+
+
+@pytest.mark.asyncio
+async def test_track_flag_confirmed_by_the_retry():
+    """The first refresh can be answered before Bitwig has applied the change."""
+    controller = _refreshing_controller({"/track/1/recarm": 0}, {})
+    replies = iter([0, 1])
+
+    def refresh():
+        time.sleep(0.001)
+        controller.server._default_handler("/track/1/recarm", next(replies))
+        controller.server._default_handler("/track/1/recordQuantization", "OFF")
+
+    controller.client.refresh.side_effect = refresh
+
+    with patch("bitwig_mcp_server.mcp.tools._FLAG_RETRY_DELAY", 0.05):
+        result = await execute_tool(
+            controller, "set_track_record_arm", {"track_index": 1, "armed": True}
+        )
+
+    assert result[0].text == "Track 1 record armed"
+    assert controller.client.refresh.call_count == 2
+
+
+@pytest.mark.asyncio
+async def test_track_flag_arrives_after_the_refresh(monkeypatch):
+    """A late value still confirms, without another refresh."""
+    monkeypatch.setenv("BITWIG_MCP_CONFIRM_TIMEOUT", "1")
+    controller = _refreshing_controller(
+        {"/track/1/recarm": 0}, {"/track/1/recordQuantization": "OFF"}
+    )
+    timer = threading.Timer(
+        0.1, controller.server._default_handler, ("/track/1/recarm", 1)
+    )
+    timer.start()
+
+    result = await execute_tool(
+        controller, "set_track_record_arm", {"track_index": 1, "armed": True}
+    )
+
+    timer.join()
+    assert result[0].text == "Track 1 record armed"
+    controller.client.refresh.assert_called_once()
 
 
 @pytest.mark.asyncio
@@ -1420,11 +1465,14 @@ def _new_project_controller(opened, engine_on=True):
     def wait_for_value(address, predicate, **kwargs):
         if address == "/project/name" and opened:
             values.update({"/project/name": "New 4", "/project/engine": 0})
-        if address == "/project/engine" and engine_on:
-            values["/project/engine"] = 1
         return predicate(values.get(address))
 
+    def refresh():
+        if engine_on:
+            values["/project/engine"] = 1
+
     controller.server.wait_for_value.side_effect = wait_for_value
+    controller.client.refresh.side_effect = refresh
     return controller
 
 
@@ -1447,8 +1495,7 @@ async def test_new_project(monkeypatch, engine_slot):
     else:
         assert slots == [1]
         controller.client.set_audio_engine.assert_called_once_with(True)
-    engine_wait = controller.server.wait_for_value.call_args
-    assert engine_wait.kwargs["refresh"] == controller.client.refresh
+    controller.client.refresh.assert_called_once()
 
 
 @pytest.mark.asyncio

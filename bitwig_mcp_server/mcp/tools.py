@@ -9,7 +9,7 @@ import logging
 import os
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 from mcp.types import TextContent, Tool
 
@@ -854,6 +854,10 @@ def get_bitwig_tools() -> List[Tool]:
 _LAST_TRACK_FIELD = "recordQuantization"
 _STRAGGLER_DELAY = 0.05  # For messages still being handled on other threads
 
+# The least time between the first and second /refresh of a confirmation
+_FLAG_RETRY_DELAY = 1.0
+_ENGINE_RETRY_DELAY = 2.0  # The audio engine takes longer to start
+
 
 def _incomplete_note(controller: BitwigOSCController) -> str:
     """The note for a read that timed out, naming what Bitwig was still sending."""
@@ -953,27 +957,73 @@ async def _refresh_track(controller: BitwigOSCController, track_index: int) -> b
     return await _wait_for_quiet(controller, since)
 
 
-async def _confirm_track_flag(
-    controller: BitwigOSCController, track_index: int, flag: str, expected: bool
+async def _confirm_value(
+    controller: BitwigOSCController,
+    address: str,
+    predicate: Callable[[Any], bool],
+    refreshed_address: str,
+    retry_delay: float,
 ) -> bool:
-    """Wait for Bitwig to report a track's on/off flag as the expected value.
+    """Wait up to confirm_timeout for an address to satisfy a predicate.
 
-    Bitwig does not always push the change by itself, so keep asking with /refresh.
+    Bitwig does not always push a change by itself, so ask with /refresh. Each
+    refresh floods for seconds and delays the updates queued behind it, so send
+    one, and a second only if the first was answered without the new value.
+
+    Args:
+        refreshed_address: Arrives once a refresh has delivered `address`
+        retry_delay: The least time between the two refreshes
+
     A cached value that already matches confirms at once, without hearing from
     Bitwig (e.g. disarming a track last seen as not armed).
     """
-    return await asyncio.to_thread(
-        controller.server.wait_for_value,
+    server = controller.server
+
+    def matches() -> bool:
+        return predicate(server.get_message(address))
+
+    deadline = time.monotonic() + get_settings().confirm_timeout
+
+    async def wait(condition: Callable[[], bool], until: float) -> None:
+        timeout = max(0.0, min(until, deadline) - time.monotonic())
+        await asyncio.to_thread(server.wait_until, condition, timeout)
+
+    if matches():
+        return True
+
+    since = time.monotonic()
+    controller.client.refresh()
+    await wait(
+        lambda: matches() or server.received_since(refreshed_address, since), deadline
+    )
+    if not matches():
+        # The refresh may have been answered before Bitwig applied the change
+        await wait(matches, since + retry_delay)
+        if not matches() and time.monotonic() < deadline:
+            controller.client.refresh()
+            await wait(matches, deadline)
+    return matches()
+
+
+async def _confirm_track_flag(
+    controller: BitwigOSCController, track_index: int, flag: str, expected: bool
+) -> bool:
+    """Wait for Bitwig to report a track's on/off flag as the expected value."""
+    return await _confirm_value(
+        controller,
         f"/track/{track_index}/{flag}",
         lambda v: v is not None and bool(v) == expected,
-        refresh=controller.client.refresh,
+        f"/track/{track_index}/{_LAST_TRACK_FIELD}",
+        _FLAG_RETRY_DELAY,
     )
 
 
 def _unconfirmed_text(track_index: int, command: str) -> str:
+    timeout = get_settings().confirm_timeout
     return (
-        f"Track {track_index} {command} sent, but Bitwig did not confirm within 2s. "
-        "The track may be inactive (e.g. in a deactivated group) or Bitwig is lagging."
+        f"Track {track_index} {command} sent, but Bitwig did not confirm within "
+        f"{timeout:g}s. The track may be inactive (e.g. in a deactivated group) "
+        "or Bitwig is lagging."
     )
 
 
@@ -1118,12 +1168,12 @@ async def _new_project(controller: BitwigOSCController) -> str:
             controller.client.run_action(engine_slot)
         else:
             controller.client.set_audio_engine(True)
-        engine_on = await asyncio.to_thread(
-            controller.server.wait_for_value,
+        engine_on = await _confirm_value(
+            controller,
             "/project/engine",
             bool,
-            timeout=3.0,
-            refresh=controller.client.refresh,
+            "/project/engine",
+            _ENGINE_RETRY_DELAY,
         )
 
     engine = "on" if engine_on else "still off. Turn it on in Bitwig."

@@ -65,6 +65,12 @@ class Settings(BaseSettings):
         description="Seconds to wait for Bitwig to resend its state after /refresh",
     )
 
+    confirm_timeout: float = Field(
+        default=5.0,
+        gt=0,
+        description="Seconds to wait for Bitwig to confirm a change",
+    )
+
     # check_levels thresholds, on the 0-128 VU scale
     level_silent_threshold: int = Field(
         default=20,
