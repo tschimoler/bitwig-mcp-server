@@ -308,6 +308,20 @@ class TestBitwigOSCClient(unittest.TestCase):
         with pytest.raises(InvalidParameterError):
             self.client.set_launcher_default_quantization("invalid")
 
+    def test_actions_and_audio_engine(self):
+        """Test action slot and audio engine methods"""
+        self.client.run_action(3)
+        self.client.client.send_message.assert_called_with("/action/3", 1)
+
+        for slot in (0, 21):
+            with pytest.raises(InvalidParameterError):
+                self.client.run_action(slot)
+
+        self.client.set_audio_engine(True)
+        self.client.client.send_message.assert_called_with("/project/engine", 1)
+        self.client.set_audio_engine(False)
+        self.client.client.send_message.assert_called_with("/project/engine", 0)
+
     def test_browser_basic_controls(self):
         """Test basic browser control methods"""
         # Test browse for device

@@ -114,3 +114,18 @@ def test_env_file_path():
     # Test when .env doesn't exist
     with patch.object(Path, "exists", return_value=False):
         assert settings.env_file_path is None
+
+
+def test_action_slot_settings():
+    """Action slots have safe defaults and can be overridden from the environment."""
+    settings = Settings()
+    assert settings.new_project_action_slot == 1
+    assert settings.activate_engine_action_slot == 2
+    assert settings.mapped_action_slots == list(range(1, 18))
+
+    with patch.dict(os.environ, {"BITWIG_MCP_MAPPED_ACTION_SLOTS": "[1, 2]"}):
+        assert Settings().mapped_action_slots == [1, 2]
+    with pytest.raises(ValidationError):
+        Settings(new_project_action_slot=0)
+    with pytest.raises(ValidationError):
+        Settings(activate_engine_action_slot=21)

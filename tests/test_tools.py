@@ -37,6 +37,8 @@ def test_get_bitwig_tools():
         "duplicate_track",
         "rename_track",
         "add_track",
+        "new_project",
+        "run_action",
         "list_tracks",
         "get_track_info",
         "set_track_record_quantization",
@@ -1302,3 +1304,137 @@ async def test_still_updating_note_names_busy_addresses():
     result = await execute_tool(controller, "list_tracks", {})
 
     assert result[0].text.endswith("Still sending: /foo (42), /bar (17)")
+
+
+def _new_project_controller(opened, engine_on=True):
+    """A controller whose project name changes (or not) when waited on."""
+    values = {"/project/name": "Old", "/project/engine": 1}
+    controller = _controller_with_messages(values)
+
+    def wait_for_value(address, predicate, **kwargs):
+        if address == "/project/name" and opened:
+            values.update({"/project/name": "New 4", "/project/engine": 0})
+        if address == "/project/engine" and engine_on:
+            values["/project/engine"] = 1
+        return predicate(values.get(address))
+
+    controller.server.wait_for_value.side_effect = wait_for_value
+    return controller
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("engine_slot", [2, 0])
+async def test_new_project(monkeypatch, engine_slot):
+    """new_project opens the template and turns the engine on."""
+    monkeypatch.setenv("BITWIG_MCP_ACTIVATE_ENGINE_ACTION_SLOT", str(engine_slot))
+    controller = _new_project_controller(opened=True)
+
+    result = await execute_tool(controller, "new_project", {})
+
+    assert result[0].text == (
+        'New project "New 4" opened from the template. Audio engine: on'
+    )
+    slots = [c.args[0] for c in controller.client.run_action.call_args_list]
+    if engine_slot:
+        assert slots == [1, engine_slot]
+        controller.client.set_audio_engine.assert_not_called()
+    else:
+        assert slots == [1]
+        controller.client.set_audio_engine.assert_called_once_with(True)
+    engine_wait = controller.server.wait_for_value.call_args
+    assert engine_wait.kwargs["refresh"] == controller.client.refresh
+
+
+@pytest.mark.asyncio
+async def test_new_project_engine_already_on():
+    """An engine that is already on is left alone."""
+    values = {"/project/name": "Old", "/project/engine": 1}
+    controller = _controller_with_messages(values)
+
+    def wait_for_value(address, predicate, **kwargs):
+        values["/project/name"] = "New 4"
+        return predicate(values[address])
+
+    controller.server.wait_for_value.side_effect = wait_for_value
+
+    result = await execute_tool(controller, "new_project", {})
+
+    assert result[0].text.endswith("Audio engine: on")
+    controller.client.run_action.assert_called_once_with(1)
+    controller.client.set_audio_engine.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_new_project_timeout():
+    """No new project name means the action did not open one."""
+    controller = _new_project_controller(opened=False)
+
+    result = await execute_tool(controller, "new_project", {})
+
+    assert result[0].text == (
+        "New project action sent, but Bitwig didn't report a new project within 5s. "
+        "Check that DrivenByMoss Action 1 is set to Bitwig's New project action."
+    )
+    controller.client.run_action.assert_called_once_with(1)
+
+
+@pytest.mark.asyncio
+async def test_new_project_engine_still_off():
+    """new_project says so when the engine does not come on."""
+    controller = _new_project_controller(opened=True, engine_on=False)
+
+    result = await execute_tool(controller, "new_project", {})
+
+    assert result[0].text == (
+        'New project "New 4" opened from the template. '
+        "Audio engine: still off. Turn it on in Bitwig."
+    )
+
+
+@pytest.mark.asyncio
+async def test_new_project_refuses_unmapped_engine_slot(monkeypatch):
+    """Nothing is opened if the engine action slot would run Undo."""
+    monkeypatch.setenv("BITWIG_MCP_MAPPED_ACTION_SLOTS", "[1]")
+    controller = _new_project_controller(opened=True)
+
+    result = await execute_tool(controller, "new_project", {})
+
+    assert "Action slot 2 isn't listed as mapped" in result[0].text
+    controller.client.run_action.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_run_action():
+    """run_action sends a mapped slot."""
+    controller = _controller_with_messages({})
+
+    result = await execute_tool(controller, "run_action", {"slot": 3})
+
+    assert result[0].text == "Action 3 sent"
+    controller.client.run_action.assert_called_once_with(3)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "arguments, message",
+    [
+        ({}, "Missing required argument: slot"),
+        ({"slot": 0}, "Invalid slot"),
+        ({"slot": 21}, "Invalid slot"),
+        ({"slot": "3"}, "Invalid slot"),
+        ({"slot": True}, "Invalid slot"),
+        (
+            {"slot": 18},
+            "Action slot 18 isn't listed as mapped. Unmapped slots default to Undo "
+            "in DrivenByMoss. Map it, then add it to BITWIG_MCP_MAPPED_ACTION_SLOTS.",
+        ),
+    ],
+)
+async def test_run_action_refused(arguments, message):
+    """Invalid and unmapped slots are never sent."""
+    controller = _controller_with_messages({})
+
+    result = await execute_tool(controller, "run_action", arguments)
+
+    assert message in result[0].text
+    controller.client.run_action.assert_not_called()
