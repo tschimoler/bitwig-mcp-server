@@ -2,6 +2,8 @@
 Tests for the Bitwig MCP Server tools module.
 """
 
+import threading
+import time
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -1111,6 +1113,9 @@ def _controller_with_messages(messages):
     controller.client = MagicMock()
     controller.server.get_message.side_effect = messages.get
     controller.server.wait_for_quiet.return_value = True
+    controller.server.wait_until.return_value = True
+    controller.server.wait_for_address.return_value = True
+    controller.server.received_since.return_value = False
     controller.server.recent_addresses.return_value = []
     return controller
 
@@ -1142,7 +1147,7 @@ async def test_execute_tool_list_tracks():
 
 @pytest.mark.asyncio
 async def test_execute_tool_list_tracks_beyond_old_32_limit():
-    """list_tracks reaches tracks past 32 when the track bank is 64 wide."""
+    """list_tracks reaches tracks past 32 in the default track bank."""
     controller = _controller_with_messages(
         {
             "/track/40/name": "Late Track",
@@ -1245,13 +1250,15 @@ async def test_execute_tool_get_track_info_errors():
     [("list_tracks", {}), ("get_track_info", {"track_index": 1})],
 )
 async def test_track_reads_note_when_bitwig_still_updating(name, arguments, settled):
-    """Track reads say so when Bitwig had not gone quiet in time."""
+    """Track reads note it only when the data and the fallback both time out."""
     controller = _controller_with_messages({"/track/1/name": "Drums"})
+    controller.server.wait_until.return_value = False
+    controller.server.wait_for_address.return_value = False
     controller.server.wait_for_quiet.return_value = settled
 
     result = await execute_tool(controller, name, arguments)
 
-    note = "Note: Bitwig was still sending updates after 3s"
+    note = "Note: Bitwig was still sending updates after 5s"
     assert (note in result[0].text) is not settled
     assert "Drums" in result[0].text
 
@@ -1270,36 +1277,81 @@ async def test_track_reads_note_when_bitwig_still_updating(name, arguments, sett
     ],
 )
 @pytest.mark.parametrize("value", [True, False])
-async def test_track_flag_confirmation(name, argument, flag, command, value):
+async def test_track_flag_confirmation(
+    monkeypatch, name, argument, flag, command, value
+):
     """Arm and solo report success only once Bitwig echoes the new value."""
-    controller = _controller_with_messages({})
+    monkeypatch.setenv("BITWIG_MCP_CONFIRM_TIMEOUT", "0.2")
+    address = f"/track/7/{flag}"
+    last_field = "/track/7/recordQuantization"
     arguments = {"track_index": 7, argument: value}
     done = f"Track 7 {command[0] if value else command[1]}"
+    old = {address: int(not value)}
 
-    controller.server.wait_for_value.return_value = True
+    controller = _refreshing_controller(old, {address: int(value), last_field: "OFF"})
     result = await execute_tool(controller, name, arguments)
     assert result[0].text == done
+    controller.client.refresh.assert_called_once()
 
-    address, predicate = controller.server.wait_for_value.call_args.args
-    assert address == f"/track/7/{flag}"
-    refresh = controller.server.wait_for_value.call_args.kwargs["refresh"]
-    assert refresh == controller.client.refresh
-    assert predicate(int(value))
-    assert not predicate(int(not value))
-    assert not predicate(None)
-
-    controller.server.wait_for_value.return_value = False
-    result = await execute_tool(controller, name, arguments)
+    # Never confirmed: one retry, not a refresh every poll
+    controller = _refreshing_controller(old, {**old, last_field: "OFF"})
+    with patch("bitwig_mcp_server.mcp.tools._FLAG_RETRY_DELAY", 0.05):
+        result = await execute_tool(controller, name, arguments)
     assert result[0].text == (
-        f"{done} sent, but Bitwig did not confirm within 2s. The track may be "
+        f"{done} sent, but Bitwig did not confirm within 0.2s. The track may be "
         "inactive (e.g. in a deactivated group) or Bitwig is lagging."
     )
+    assert controller.client.refresh.call_count == 2
+
+
+@pytest.mark.asyncio
+async def test_track_flag_confirmed_by_the_retry():
+    """The first refresh can be answered before Bitwig has applied the change."""
+    controller = _refreshing_controller({"/track/1/recarm": 0}, {})
+    replies = iter([0, 1])
+
+    def refresh():
+        time.sleep(0.001)
+        controller.server._default_handler("/track/1/recarm", next(replies))
+        controller.server._default_handler("/track/1/recordQuantization", "OFF")
+
+    controller.client.refresh.side_effect = refresh
+
+    with patch("bitwig_mcp_server.mcp.tools._FLAG_RETRY_DELAY", 0.05):
+        result = await execute_tool(
+            controller, "set_track_record_arm", {"track_index": 1, "armed": True}
+        )
+
+    assert result[0].text == "Track 1 record armed"
+    assert controller.client.refresh.call_count == 2
+
+
+@pytest.mark.asyncio
+async def test_track_flag_arrives_after_the_refresh(monkeypatch):
+    """A late value still confirms, without another refresh."""
+    monkeypatch.setenv("BITWIG_MCP_CONFIRM_TIMEOUT", "1")
+    controller = _refreshing_controller(
+        {"/track/1/recarm": 0}, {"/track/1/recordQuantization": "OFF"}
+    )
+    timer = threading.Timer(
+        0.1, controller.server._default_handler, ("/track/1/recarm", 1)
+    )
+    timer.start()
+
+    result = await execute_tool(
+        controller, "set_track_record_arm", {"track_index": 1, "armed": True}
+    )
+
+    timer.join()
+    assert result[0].text == "Track 1 record armed"
+    controller.client.refresh.assert_called_once()
 
 
 @pytest.mark.asyncio
 async def test_still_updating_note_names_busy_addresses():
     """A timed-out read lists what Bitwig was still sending."""
     controller = _controller_with_messages({"/track/1/name": "Drums"})
+    controller.server.wait_until.return_value = False
     controller.server.wait_for_quiet.return_value = False
     controller.server.recent_addresses.return_value = [("/foo", 42), ("/bar", 17)]
 
@@ -1413,11 +1465,14 @@ def _new_project_controller(opened, engine_on=True):
     def wait_for_value(address, predicate, **kwargs):
         if address == "/project/name" and opened:
             values.update({"/project/name": "New 4", "/project/engine": 0})
-        if address == "/project/engine" and engine_on:
-            values["/project/engine"] = 1
         return predicate(values.get(address))
 
+    def refresh():
+        if engine_on:
+            values["/project/engine"] = 1
+
     controller.server.wait_for_value.side_effect = wait_for_value
+    controller.client.refresh.side_effect = refresh
     return controller
 
 
@@ -1440,8 +1495,7 @@ async def test_new_project(monkeypatch, engine_slot):
     else:
         assert slots == [1]
         controller.client.set_audio_engine.assert_called_once_with(True)
-    engine_wait = controller.server.wait_for_value.call_args
-    assert engine_wait.kwargs["refresh"] == controller.client.refresh
+    controller.client.refresh.assert_called_once()
 
 
 @pytest.mark.asyncio
@@ -1560,3 +1614,76 @@ async def test_run_action_refused(arguments, message):
 
     assert message in result[0].text
     controller.client.run_action.assert_not_called()
+
+
+def _refreshing_controller(cached, refreshed):
+    """Controller with a real OSC cache; /refresh delivers `refreshed` in order."""
+    controller = MagicMock()
+    controller.server = BitwigOSCServer()
+    for address, value in cached.items():
+        controller.server._default_handler(address, value)
+
+    def refresh():
+        time.sleep(0.001)  # so arrivals are later than the refresh
+        for address, value in refreshed.items():
+            controller.server._default_handler(address, value)
+
+    controller.client.refresh.side_effect = refresh
+    return controller
+
+
+def _track(index, name):
+    return {
+        f"/track/{index}/exists": int(bool(name)),
+        f"/track/{index}/name": name,
+        f"/track/{index}/recordQuantization": "OFF",
+    }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "name, arguments, refreshed",
+    [
+        ("list_tracks", {}, {**_track(1, "Drums"), "/track/2/exists": 0}),
+        ("get_track_info", {"track_index": 1}, _track(1, "Drums")),
+    ],
+)
+async def test_track_reads_finish_on_the_data_they_need(name, arguments, refreshed):
+    """A read ends once its tracks arrive, without waiting for Bitwig to go quiet."""
+    controller = _refreshing_controller({}, refreshed)
+
+    with patch.object(controller.server, "wait_for_quiet") as quiet:
+        result = await execute_tool(controller, name, arguments)
+
+    quiet.assert_not_called()
+    assert "Drums" in result[0].text
+    assert "Note:" not in result[0].text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "name, arguments",
+    [("list_tracks", {}), ("check_levels", {"track_indices": [1, 3]})],
+)
+async def test_reads_ignore_cached_tracks_after_the_last_one(name, arguments):
+    """Slots after the first missing track may be stale, so they aren't read."""
+    controller = _refreshing_controller(
+        {"/track/3/name": "Deleted", "/track/3/recarm": 1},
+        {**_track(1, "Drums"), "/track/2/exists": 0},
+    )
+
+    result = await execute_tool(controller, name, arguments)
+
+    assert "Deleted" not in result[0].text
+
+
+@pytest.mark.asyncio
+async def test_list_tracks_waits_for_the_last_slot_of_a_full_bank(monkeypatch):
+    monkeypatch.setenv("BITWIG_MCP_TRACK_BANK_SIZE", "2")
+    controller = _refreshing_controller({}, {**_track(1, "Drums"), **_track(2, "Bass")})
+
+    with patch.object(controller.server, "wait_for_quiet") as quiet:
+        result = await execute_tool(controller, "list_tracks", {})
+
+    quiet.assert_not_called()
+    assert "Track 2: Bass" in result[0].text
