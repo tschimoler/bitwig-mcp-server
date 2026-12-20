@@ -65,9 +65,16 @@ def _is_meter(address: str) -> bool:
     return address.endswith("/vu") or "/vu/" in address
 
 
+def _is_note_color(address: str) -> bool:
+    """Whether an address is a virtual keyboard color, streamed while notes play"""
+    return address.startswith("/vkb_midi/note/") and address.endswith("/color")
+
+
 def _is_continuous(address: str) -> bool:
-    """Whether an address streams continuously (VU meters and heartbeats)"""
-    return _is_meter(address) or address in _HEARTBEAT_ADDRESSES
+    """Whether an address streams continuously rather than reporting a state change"""
+    return (
+        _is_meter(address) or _is_note_color(address) or address in _HEARTBEAT_ADDRESSES
+    )
 
 
 class BitwigOSCServer:
@@ -90,6 +97,8 @@ class BitwigOSCServer:
         self.port = port
         self.running = False
         self.received_messages: dict[str, Any] = {}
+        # time.monotonic() at which each address last arrived
+        self.received_at: dict[str, float] = {}
         # time.monotonic() of the last message that was not continuous
         self.last_state_change: float = 0.0
         # (time, address) of the state changes within RECENT_WINDOW
@@ -130,6 +139,9 @@ class BitwigOSCServer:
         else:
             self.received_messages[address] = None
             logger.debug(f"[{timestamp}] Received: {address} (no value)")
+
+        # Set after storing, so a waiter that sees the time also sees the value
+        self.received_at[address] = time.monotonic()
 
         if args and _is_meter(address) and isinstance(args[0], (int, float)):
             with self._meter_lock:
@@ -260,6 +272,33 @@ class BitwigOSCServer:
             time.sleep(0.1)
         return None
 
+    def received_since(self, address: str, since: float) -> bool:
+        """Whether an address arrived after a time.monotonic() value"""
+        received = self.received_at.get(address)
+        return received is not None and received > since
+
+    def wait_until(self, condition: Callable[[], bool], timeout: float) -> bool:
+        """Wait for a condition on the received messages
+
+        Returns:
+            True as soon as the condition holds, False on timeout
+        """
+        deadline = time.monotonic() + timeout
+        while True:
+            if condition():
+                return True
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(POLL_INTERVAL)
+
+    def wait_for_address(self, address: str, since: float, timeout: float) -> bool:
+        """Wait for an address to arrive after a time.monotonic() value
+
+        Returns:
+            True once it has arrived, False on timeout
+        """
+        return self.wait_until(lambda: self.received_since(address, since), timeout)
+
     def wait_for_quiet(
         self, since: float, quiet: float = 0.15, timeout: float = 3.0
     ) -> bool:
@@ -325,3 +364,4 @@ class BitwigOSCServer:
     def clear_messages(self) -> None:
         """Clear all stored messages"""
         self.received_messages.clear()
+        self.received_at.clear()

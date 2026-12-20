@@ -59,6 +59,7 @@ def test_wait_for_quiet_times_out_without_new_messages(server):
         "/update",
         "/time/str",
         "/beat/str",
+        "/vkb_midi/note/60/color",
     ],
 )
 def test_wait_for_quiet_ignores_continuous_addresses(server, address):
@@ -131,3 +132,23 @@ def test_wait_for_value_refreshes_until_value_arrives(server):
         refresh_interval=0.05,
     )
     assert len(calls) == 2
+
+
+def test_wait_for_address_after_late_message(server):
+    since = time.monotonic()
+    timer = threading.Timer(0.05, server._default_handler, ("/track/1/exists", 1))
+    timer.start()
+
+    assert server.wait_for_address("/track/1/exists", since, timeout=1.0)
+    timer.join()
+
+
+def test_wait_for_address_times_out(server):
+    assert not server.wait_for_address("/track/1/exists", time.monotonic(), 0.05)
+
+
+def test_wait_for_address_ignores_older_message(server):
+    server._default_handler("/track/1/exists", 1)
+    time.sleep(0.001)
+
+    assert not server.wait_for_address("/track/1/exists", time.monotonic(), 0.05)

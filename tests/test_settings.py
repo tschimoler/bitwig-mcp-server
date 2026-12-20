@@ -25,7 +25,8 @@ def test_settings_defaults():
     assert settings.bitwig_send_port == 8000
     assert settings.bitwig_receive_port == 9000
     assert settings.mcp_port == 8080
-    assert settings.track_bank_size == 64
+    assert settings.track_bank_size == 40
+    assert settings.refresh_timeout == 5.0
 
 
 def test_track_bank_size_env_override():

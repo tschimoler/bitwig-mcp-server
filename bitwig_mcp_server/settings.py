@@ -53,10 +53,16 @@ class Settings(BaseSettings):
         default=9000, description="Port to receive OSC messages from Bitwig"
     )
     track_bank_size: int = Field(
-        default=64,
+        default=40,
         ge=1,
         le=200,
         description="Track bank page size configured in DrivenByMoss OSC settings",
+    )
+
+    refresh_timeout: float = Field(
+        default=5.0,
+        gt=0,
+        description="Seconds to wait for Bitwig to resend its state after /refresh",
     )
 
     # check_levels thresholds, on the 0-128 VU scale
