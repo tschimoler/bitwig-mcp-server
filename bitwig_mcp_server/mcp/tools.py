@@ -19,7 +19,7 @@ from bitwig_mcp_server.mcp.resources import (
     _read_tracks_resource,
 )
 from bitwig_mcp_server.osc.controller import BitwigOSCController
-from bitwig_mcp_server.settings import get_settings
+from bitwig_mcp_server.settings import Settings, get_settings
 from bitwig_mcp_server.utils.device_recommender import BitwigDeviceRecommender
 
 # Set up logging
@@ -163,7 +163,7 @@ def get_bitwig_tools() -> List[Tool]:
         ),
         Tool(
             name="set_track_volume",
-            description="Set the volume of a track",
+            description="Set the volume of a track. Requires Bitwig Settings → Controllers → Takeover Mode = Immediate; in pickup modes Bitwig ignores the value.",
             inputSchema={
                 "type": "object",
                 "properties": {
@@ -181,7 +181,7 @@ def get_bitwig_tools() -> List[Tool]:
         ),
         Tool(
             name="set_track_send_volume",
-            description="Set the send level from a track to a send channel",
+            description="Set the send level from a track to a send channel. Requires Bitwig Settings → Controllers → Takeover Mode = Immediate; in pickup modes Bitwig ignores the value.",
             inputSchema={
                 "type": "object",
                 "properties": {
@@ -225,7 +225,7 @@ def get_bitwig_tools() -> List[Tool]:
         ),
         Tool(
             name="set_track_pan",
-            description="Set the pan of a track",
+            description="Set the pan of a track. Requires Bitwig Settings → Controllers → Takeover Mode = Immediate; in pickup modes Bitwig ignores the value.",
             inputSchema={
                 "type": "object",
                 "properties": {
@@ -419,6 +419,35 @@ def get_bitwig_tools() -> List[Tool]:
                 "required": ["track_type"],
             },
         ),
+        # Project and action tools
+        Tool(
+            name="new_project",
+            description=(
+                "Open a new project from Bitwig's default template and turn its "
+                "audio engine on. The current project stays open."
+            ),
+            inputSchema={"type": "object", "properties": {}},
+        ),
+        Tool(
+            name="run_action",
+            description=(
+                "Run a DrivenByMoss action slot. Which Bitwig action each slot runs "
+                "is configured in DrivenByMoss's OSC settings. Slots not listed as "
+                "mapped are refused, because DrivenByMoss runs Undo for them."
+            ),
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "slot": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 20,
+                        "description": "Action slot number",
+                    },
+                },
+                "required": ["slot"],
+            },
+        ),
         # Clip launcher / live looping tools
         Tool(
             name="set_track_record_quantization",
@@ -556,7 +585,7 @@ def get_bitwig_tools() -> List[Tool]:
         ),
         Tool(
             name="set_device_parameter",
-            description="Set value of a device parameter",
+            description="Set value of a device parameter. Requires Bitwig Settings → Controllers → Takeover Mode = Immediate; in pickup modes Bitwig ignores the value.",
             inputSchema={
                 "type": "object",
                 "properties": {
@@ -959,6 +988,69 @@ async def _check_levels(
     return text if settled else text + _incomplete_note(controller)
 
 
+def _require_mapped_slot(slot: int, settings: Settings) -> None:
+    """Refuse to fire an action slot that would run Undo."""
+    if slot not in settings.mapped_action_slots:
+        raise ValueError(
+            f"Action slot {slot} isn't listed as mapped. Unmapped slots default to "
+            "Undo in DrivenByMoss. Map it, then add it to "
+            "BITWIG_MCP_MAPPED_ACTION_SLOTS."
+        )
+
+
+async def _new_project(controller: BitwigOSCController) -> str:
+    """Open a project from the default template and turn its audio engine on."""
+    settings = get_settings()
+    slot = settings.new_project_action_slot
+    engine_slot = settings.activate_engine_action_slot
+    # Check both before opening anything
+    _require_mapped_slot(slot, settings)
+    if engine_slot:
+        _require_mapped_slot(engine_slot, settings)
+
+    old = controller.server.get_message("/project/name")
+    if old is None:
+        # Without the current name, any reply would look like a new project
+        await _refresh_state(controller)
+        old = controller.server.get_message("/project/name")
+
+    since = time.monotonic()
+    controller.client.run_action(slot)
+    opened = await asyncio.to_thread(
+        controller.server.wait_for_value,
+        "/project/name",
+        lambda v: v is not None and v != old,
+        timeout=5.0,
+    )
+    if not opened:
+        return (
+            "New project action sent, but Bitwig didn't report a new project within "
+            f"5s. Check that DrivenByMoss Action {slot} is set to Bitwig's New project "
+            "action."
+        )
+
+    # The name can arrive first, with the old project's engine state still cached
+    await asyncio.to_thread(controller.server.wait_for_quiet, since)
+    name = controller.server.get_message("/project/name")
+
+    engine_on = bool(controller.server.get_message("/project/engine"))
+    if not engine_on:
+        if engine_slot:
+            controller.client.run_action(engine_slot)
+        else:
+            controller.client.set_audio_engine(True)
+        engine_on = await asyncio.to_thread(
+            controller.server.wait_for_value,
+            "/project/engine",
+            bool,
+            timeout=3.0,
+            refresh=controller.client.refresh,
+        )
+
+    engine = "on" if engine_on else "still off. Turn it on in Bitwig."
+    return f'New project "{name}" opened from the template. Audio engine: {engine}'
+
+
 async def execute_tool(
     controller: BitwigOSCController, name: str, arguments: Dict[str, Any]
 ) -> List[TextContent]:
@@ -1241,6 +1333,22 @@ async def execute_tool(
                     type="text", text=f"Track {track_index} renamed to {new_name}"
                 )
             ]
+
+        elif name == "new_project":
+            return [TextContent(type="text", text=await _new_project(controller))]
+
+        elif name == "run_action":
+            slot = arguments.get("slot")
+
+            if slot is None:
+                raise ValueError("Missing required argument: slot")
+
+            if type(slot) is not int or not 1 <= slot <= 20:
+                raise ValueError("Invalid slot: must be an integer from 1 to 20")
+
+            _require_mapped_slot(slot, get_settings())
+            controller.client.run_action(slot)
+            return [TextContent(type="text", text=f"Action {slot} sent")]
 
         elif name == "add_track":
             track_type = arguments.get("track_type")

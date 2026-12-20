@@ -50,6 +50,7 @@ uv sync
 5. Click "Add Controller" and select "Open Sound Control" and "OSC"
 6. Configure the receive port (default: 8000) and send port (default: 9000)
 7. Enable the controller
+8. Set Settings > Controllers > Takeover Mode to **Immediate**. In pickup modes, Bitwig ignores the absolute values the server sends, so volume, pan, send and device-parameter commands have no effect. Arm, mute and other switch commands are not affected.
 
 ### 2. Run the Bitwig MCP Server
 
@@ -91,6 +92,18 @@ The Bitwig MCP Server provides the following tools:
 ### Device Controls
 
 - **set_device_parameter**: Set a device parameter value (0-128)
+
+### Project and Actions
+
+- **new_project**: Open a new project from Bitwig's default template and turn its audio engine on
+- **run_action**: Run a DrivenByMoss action slot (1-20)
+
+In DrivenByMoss's OSC settings, set Action 1 to Bitwig's "New project" action and
+Action 2 to "Activate Engine for Project". In Bitwig, turn on "Use a template for new
+projects". **A slot with no action mapped runs Undo**, so only slots listed in
+`BITWIG_MCP_MAPPED_ACTION_SLOTS` (a JSON list, default 1-17) are run. Change the slot
+numbers with `BITWIG_MCP_NEW_PROJECT_ACTION_SLOT` and
+`BITWIG_MCP_ACTIVATE_ENGINE_ACTION_SLOT` (0 sends `/project/engine` instead).
 
 ### Information
 

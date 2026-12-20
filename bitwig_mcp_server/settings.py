@@ -61,12 +61,36 @@ class Settings(BaseSettings):
 
     # check_levels thresholds, on the 0-128 VU scale
     level_silent_threshold: int = Field(
-        default=10,
+        default=20,
         description="Peak VU at or below this is SILENT (0-128 scale, provisional)",
     )
     level_hot_threshold: int = Field(
         default=118,
         description="Peak VU at or above this is HOT (0-128 scale, provisional)",
+    )
+
+    # DrivenByMoss action slots
+    new_project_action_slot: int = Field(
+        default=1,
+        ge=1,
+        le=20,
+        description="DrivenByMoss action slot mapped to Bitwig's New project action",
+    )
+    activate_engine_action_slot: int = Field(
+        default=2,
+        ge=0,
+        le=20,
+        description=(
+            "DrivenByMoss action slot mapped to Bitwig's Activate Engine for Project "
+            "action. 0 if not mapped, to send /project/engine instead"
+        ),
+    )
+    mapped_action_slots: list[int] = Field(
+        default_factory=lambda: list(range(1, 18)),
+        description=(
+            "Action slots that have an action mapped in DrivenByMoss, as a JSON list. "
+            "Other slots are refused because they run Undo"
+        ),
     )
 
     # MCP settings
