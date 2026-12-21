@@ -6,7 +6,7 @@ This module provides MCP resources for Bitwig Studio integration.
 
 import asyncio
 import logging
-from typing import List
+from typing import Any, List
 
 from mcp.types import Resource
 
@@ -448,6 +448,12 @@ def _read_transport_resource(controller: BitwigOSCController) -> str:
     return "\n".join(result)
 
 
+def _volume_text(controller: BitwigOSCController, track_index: int, value: Any) -> str:
+    """A track's raw volume, with the dB Bitwig shows for it when known."""
+    shown = controller.server.get_message(f"/track/{track_index}/volumeStr")
+    return f"{value} ({shown})" if shown else f"{value}"
+
+
 def _read_tracks_resource(
     controller: BitwigOSCController, bank_size: int | None = None
 ) -> str:
@@ -487,7 +493,7 @@ def _read_tracks_resource(
 
             track_info = [f"Track {i}: {name}"]
             if volume is not None:
-                track_info.append(f"  Volume: {volume}")
+                track_info.append(f"  Volume: {_volume_text(controller, i, volume)}")
             if pan is not None:
                 track_info.append(f"  Pan: {pan}")
             if mute is not None:
@@ -543,6 +549,8 @@ def _read_track_resource(controller: BitwigOSCController, track_index: int) -> s
         if value is not None:
             if prop_key in ["mute", "solo", "recarm"]:
                 value = bool(value)
+            elif prop_key == "volume":
+                value = _volume_text(controller, track_index, value)
             result.append(f"{prop_name}: {value}")
 
     return "\n".join(result)

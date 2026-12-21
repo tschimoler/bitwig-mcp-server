@@ -6,6 +6,7 @@ This module provides MCP tools for controlling Bitwig Studio.
 
 import asyncio
 import logging
+import math
 import os
 import time
 from contextlib import asynccontextmanager
@@ -24,6 +25,12 @@ from bitwig_mcp_server.osc.controller import BitwigOSCController
 from bitwig_mcp_server.osc.server import TRACK_BANK_ADDRESS
 from bitwig_mcp_server.settings import Settings, get_settings
 from bitwig_mcp_server.utils.device_recommender import BitwigDeviceRecommender
+from bitwig_mcp_server.utils.volume import (
+    db_to_value,
+    format_db,
+    load_volume_table,
+    parse_volume_str,
+)
 
 # Set up logging
 logger = logging.getLogger(__name__)
@@ -188,7 +195,7 @@ def get_bitwig_tools() -> List[Tool]:
         ),
         Tool(
             name="set_track_volume",
-            description="Set the volume of a track. Requires Bitwig Settings → Controllers → Takeover Mode = Immediate; in pickup modes Bitwig ignores the value.",
+            description="Set the volume of a track, in dB (volume_db) or as a raw fader value (volume). Give exactly one. Requires Bitwig Settings → Controllers → Takeover Mode = Immediate; in pickup modes Bitwig ignores the value.",
             inputSchema={
                 "type": "object",
                 "properties": {
@@ -198,10 +205,17 @@ def get_bitwig_tools() -> List[Tool]:
                     },
                     "volume": {
                         "type": "number",
-                        "description": "Volume value (0-128, where 64 is 0dB)",
+                        "description": "Raw fader value (0-127, not linear in dB)",
+                    },
+                    "volume_db": {
+                        "anyOf": [
+                            {"type": "number"},
+                            {"type": "string", "enum": ["-inf"]},
+                        ],
+                        "description": 'Volume in dB as Bitwig shows it, or "-inf" for silent',
                     },
                 },
-                "required": ["track_index", "volume"],
+                "required": ["track_index"],
             },
         ),
         Tool(
@@ -972,6 +986,7 @@ _STRAGGLER_DELAY = 0.05  # For messages still being handled on other threads
 
 # The least time between the first and second /refresh of a confirmation
 _FLAG_RETRY_DELAY = 1.0
+_VOLUME_PUSH_WAIT = 1.0  # A pushed volume change arrives well within this
 _ENGINE_RETRY_DELAY = 2.0  # The audio engine takes longer to start
 
 
@@ -1398,6 +1413,53 @@ async def _execute_fx_tool(
     )
 
 
+async def _set_track_volume_db(
+    controller: BitwigOSCController, track_index: int, volume_db: Any
+) -> str:
+    """Set a track's volume in dB and report the dB Bitwig shows afterwards."""
+    if volume_db == "-inf":
+        db = -math.inf
+    elif isinstance(volume_db, (int, float)) and not isinstance(volume_db, bool):
+        db = float(volume_db)
+    else:
+        raise ValueError('Invalid volume_db: must be a number or "-inf"')
+
+    value = db_to_value(db)
+    expected = load_volume_table()[value]
+    address = f"/track/{track_index}/volumeStr"
+
+    def shows_expected(text: Any) -> bool:
+        try:
+            return text is not None and parse_volume_str(text) == expected
+        except ValueError:
+            return False
+
+    controller.client.set_track_volume(track_index, value)
+    # Bitwig pushes volume changes by itself. Refreshing straight away would queue
+    # that update behind the refresh flood, so only refresh if it doesn't come.
+    await asyncio.to_thread(
+        controller.server.wait_until,
+        lambda: shows_expected(controller.server.get_message(address)),
+        _VOLUME_PUSH_WAIT,
+    )
+    if await _confirm_value(
+        controller,
+        address,
+        shows_expected,
+        f"/track/{track_index}/{_LAST_TRACK_FIELD}",
+        _FLAG_RETRY_DELAY,
+    ):
+        return (
+            f"Track {track_index} volume {format_db(expected)} dB "
+            f"(asked for {format_db(db)})"
+        )
+    text = _unconfirmed_text(track_index, f"volume {format_db(expected)} dB")
+    reported = controller.server.get_message(address)
+    if reported is not None:
+        text += f" Bitwig last reported {reported}."
+    return text
+
+
 def _level_line(label: str, values: List[float]) -> tuple[str, str]:
     """A check_levels report line for one track, and its status."""
     if not values:
@@ -1706,12 +1768,20 @@ async def _execute_tool(
         elif name == "set_track_volume":
             track_index = arguments.get("track_index")
             volume = arguments.get("volume")
+            volume_db = arguments.get("volume_db")
 
-            if track_index is None or volume is None:
-                raise ValueError("Missing required arguments: track_index, volume")
+            if track_index is None:
+                raise ValueError("Missing required argument: track_index")
+
+            if (volume is None) == (volume_db is None):
+                raise ValueError("Give exactly one of: volume, volume_db")
 
             if not isinstance(track_index, int) or track_index < 1:
                 raise ValueError("Invalid track_index: must be a positive integer")
+
+            if volume_db is not None:
+                text = await _set_track_volume_db(controller, track_index, volume_db)
+                return [TextContent(type="text", text=text)]
 
             if not isinstance(volume, (int, float)) or volume < 0 or volume > 128:
                 raise ValueError("Invalid volume: must be between 0 and 128")
