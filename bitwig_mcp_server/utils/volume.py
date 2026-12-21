@@ -34,7 +34,7 @@ def format_db(db: float) -> str:
 
 @lru_cache
 def load_volume_table(resolution: int = 128) -> tuple[float, ...]:
-    """The dB at each fader value from 0 to `resolution`.
+    """The dB at each fader value, 0 to `resolution` - 1.
 
     Raises:
         ValueError: If there is no calibration for this resolution

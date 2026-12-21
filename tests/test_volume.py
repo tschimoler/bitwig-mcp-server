@@ -62,14 +62,11 @@ def test_missing_calibration_is_explained():
         volume.load_volume_table(999)
 
 
-@pytest.mark.skipif(
-    not (volume.DATA_DIR / "volume_db_128.json").exists(), reason="not calibrated yet"
-)
 def test_saved_table_round_trips():
     volume.load_volume_table.cache_clear()
     table = volume.load_volume_table()
 
-    assert len(table) == 129
+    assert len(table) == 128
     assert list(table) == sorted(table)
     assert table[0] == -math.inf
     for db in table:

@@ -57,8 +57,7 @@ def main() -> None:
         original = server.get_message(address)
         try:
             strings = [
-                set_and_read(controller, track, value)
-                for value in range(RESOLUTION + 1)
+                set_and_read(controller, track, value) for value in range(RESOLUTION)
             ]
         finally:
             controller.client.set_track_volume(track, original)
@@ -79,7 +78,7 @@ def main() -> None:
         "volume_str": strings,
     }
     path.write_text(json.dumps(table, indent=2, ensure_ascii=False) + "\n")
-    print(f"Saved {path}. 0={strings[0]!r} 64={strings[64]!r} 128={strings[-1]!r}")
+    print(f"Saved {path}. 0={strings[0]!r} 64={strings[64]!r} 127={strings[-1]!r}")
 
 
 if __name__ == "__main__":

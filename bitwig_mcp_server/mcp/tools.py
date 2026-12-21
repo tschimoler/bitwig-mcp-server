@@ -205,7 +205,7 @@ def get_bitwig_tools() -> List[Tool]:
                     },
                     "volume": {
                         "type": "number",
-                        "description": "Raw fader value (0-128, not linear in dB)",
+                        "description": "Raw fader value (0-127, not linear in dB)",
                     },
                     "volume_db": {
                         "anyOf": [
