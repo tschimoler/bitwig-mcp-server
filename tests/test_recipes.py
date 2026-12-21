@@ -8,7 +8,7 @@ import pytest
 import yaml
 
 from bitwig_mcp_server.mcp.tools import execute_tool
-from bitwig_mcp_server.recipes import RecipeError, load_recipes
+from bitwig_mcp_server.recipes import RecipeError, describe_recipes, load_recipes
 from bitwig_mcp_server.settings import Settings
 
 EXAMPLE = Path(__file__).parent.parent / "docs" / "recipes.example.yaml"
@@ -82,6 +82,36 @@ def test_without_defaults_nothing_is_armed_or_changed(tmp_path):
     assert (recipe.arm, recipe.volume_db, recipe.sends) == (False, None, {})
 
 
+def test_pan_defaults_to_centre():
+    recipes = load_recipes(EXAMPLE)
+    assert recipes.resolve("grandmother").pan == 0.0
+    assert recipes.resolve("labyrinth").pan == -35.0
+
+
+def test_pan_defaults_merge(tmp_path):
+    data = _data()
+    data["defaults"]["pan"] = 25
+    data["instruments"]["mic"]["pan"] = 0  # explicit centre beats the default
+    recipes = load_recipes(_write(tmp_path, data))
+    assert recipes.resolve("dfam").pan == 25.0
+    assert recipes.resolve("labyrinth").pan == -35.0
+    assert recipes.resolve("mic").pan == 0.0
+
+
+def test_without_defaults_pan_is_centre(tmp_path):
+    data = _data()
+    del data["defaults"]
+    recipes = load_recipes(_write(tmp_path, data))
+    assert recipes.resolve("dfam").pan == 0.0
+
+
+@pytest.mark.parametrize("value", [-100, -100.0, -0.5, 0, 42.5, 100, 100.0])
+def test_valid_pan(tmp_path, value):
+    data = _data()
+    data["instruments"]["mic"]["pan"] = value
+    assert load_recipes(_write(tmp_path, data)).resolve("mic").pan == float(value)
+
+
 def test_resolve_fills_slot_and_label():
     recipe = load_recipes(EXAMPLE).resolve("euro", slot=3, label="Euro 3 – Plaits")
     assert recipe.track == "Euro 3"
@@ -150,6 +180,18 @@ def test_bad_session_entries(tmp_path, entry, message):
         ({"volume_db": float("inf")}, "`volume_db`: must be a number"),
         ({"volume_db": "loud"}, "`volume_db`: must be a number"),
         ({"sends": {"H9": 12}}, "`sends.H9`: must be a number"),
+        (
+            {"pan": 100.5},
+            "`pan`: must be a number from -100 (hard left) to +100 (hard right)",
+        ),
+        (
+            {"pan": -100.5},
+            "`pan`: must be a number from -100 (hard left) to +100 (hard right)",
+        ),
+        ({"pan": True}, "`pan`: must be a number from -100"),
+        ({"pan": float("nan")}, "`pan`: must be a number from -100"),
+        ({"pan": float("inf")}, "`pan`: must be a number from -100"),
+        ({"pan": "left"}, "`pan`: must be a number from -100"),
     ],
 )
 def test_bad_instrument_values(tmp_path, change, message):
@@ -164,6 +206,27 @@ def test_silent_volume(tmp_path, value):
     data["instruments"]["mic"]["volume_db"] = value
     recipes = load_recipes(_write(tmp_path, data))
     assert recipes.resolve("mic").volume_db == -math.inf
+
+
+def test_bad_pan_in_defaults_names_defaults(tmp_path):
+    data = _data()
+    data["defaults"]["pan"] = -101
+    assert _error(tmp_path, data) == (
+        "recipes.yaml: `defaults.pan`: must be a number from -100 (hard left) "
+        "to +100 (hard right)"
+    )
+
+
+def test_describe_recipes_shows_pan_only_when_off_centre(tmp_path):
+    data = _data()
+    data["instruments"]["dfam"]["pan"] = 100
+    data["instruments"]["mic"]["pan"] = 0  # centre: nothing shown
+    lines = describe_recipes(load_recipes(_write(tmp_path, data))).split("\n")
+    by_name = {line.split(":")[0]: line for line in lines if line.startswith("- ")}
+    assert by_name["- dfam"].endswith("volume -6 dB, pan 100 right")
+    assert by_name["- labyrinth"].endswith("volume -6 dB, pan 35 left")
+    assert by_name["- grandmother"].endswith("volume -6 dB")
+    assert by_name["- mic"].endswith("arm off, volume -6 dB")
 
 
 def test_missing_field_and_wrong_version(tmp_path):
@@ -210,6 +273,14 @@ async def test_list_recipes_tool(monkeypatch):
     )
     assert "- mic:" in text and "arm off" in text
     assert "- modular-jam: euro (slot 1), euro (slot 2), grandmother" in text
+    assert (
+        '- labyrinth: track "Labyrinth", hardware, arm on, volume -6 dB, pan 35 left'
+        in text
+    )
+    assert (
+        '- euro: track "Euro {slot}" (slots 1, 2, 3, 4), eurorack, arm on, volume -6 dB\n'
+        in text
+    )
 
 
 @pytest.mark.asyncio
