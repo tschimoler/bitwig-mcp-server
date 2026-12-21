@@ -74,11 +74,22 @@ class BitwigMCPServer:
                 logger.error("Bitwig OSC controller failed to become ready in time")
                 raise RuntimeError("Bitwig OSC controller failed to initialize")
 
+            await self._restore_instrument_bank()
+
             logger.info(f"Bitwig MCP Server started - hosting {self.settings.app_name}")
         except Exception as e:
             logger.exception(f"Failed to start Bitwig MCP Server: {e}")
             await self.stop()
             raise
+
+    async def _restore_instrument_bank(self) -> None:
+        """Best effort: a failure here shouldn't stop the server from connecting"""
+        from bitwig_mcp_server.mcp.tools import restore_instrument_bank
+
+        try:
+            await restore_instrument_bank(self.controller)
+        except Exception as e:
+            logger.warning(f"Could not switch back from the FX tracks: {e}")
 
     async def ensure_connected(self) -> None:
         """Connect to Bitwig on first use, retrying on later calls if it failed.
@@ -186,8 +197,10 @@ class BitwigMCPServer:
             )
         try:
             from bitwig_mcp_server.mcp.resources import read_resource
+            from bitwig_mcp_server.mcp.tools import bank_lock
 
-            return await read_resource(self.controller, str(uri))
+            async with bank_lock:
+                return await read_resource(self.controller, str(uri))
         except Exception as e:
             logger.exception(f"Error reading resource {uri}: {e}")
             raise ValueError(f"Failed to read resource {uri}: {e}")

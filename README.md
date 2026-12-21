@@ -88,6 +88,12 @@ The Bitwig MCP Server provides the following tools:
 - **set_track_mute**: Mute, unmute, or toggle mute state for a track
 - **check_levels**: Report peak and average input levels (0-128 meter scale) on armed or
   chosen tracks
+- **list_fx_tracks**: List the FX tracks with volume, pan, mute and VU
+- **set_fx_track_volume**: Set an FX track's volume (0-128)
+- **toggle_fx_track_mute**: Mute or unmute an FX track
+
+The FX tools temporarily switch DrivenByMoss's track bank and wait for Bitwig to
+resend its state each way, so a call can take 15 seconds or more.
 
 ### Device Controls
 

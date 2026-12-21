@@ -8,8 +8,9 @@ import asyncio
 import logging
 import os
 import time
+from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, AsyncIterator, Callable, Dict, List, Optional
 
 from mcp.types import TextContent, Tool
 
@@ -20,6 +21,7 @@ from bitwig_mcp_server.mcp.resources import (
     _read_tracks_resource,
 )
 from bitwig_mcp_server.osc.controller import BitwigOSCController
+from bitwig_mcp_server.osc.server import TRACK_BANK_ADDRESS
 from bitwig_mcp_server.settings import Settings, get_settings
 from bitwig_mcp_server.utils.device_recommender import BitwigDeviceRecommender
 
@@ -28,6 +30,19 @@ logger = logging.getLogger(__name__)
 
 # Held by anything that fires actions, so two action sequences can't interleave
 _action_lock = asyncio.Lock()
+
+# Held while the track bank may be on the effect tracks, and by everything else that
+# talks to Bitwig: the switch is global, so /track/ addresses mean other tracks
+bank_lock = asyncio.Lock()
+# The bank flag queues behind whatever Bitwig is still sending, and a /refresh can
+# take over 4s to send
+_BANK_SWITCH_TIMEOUT = 10.0
+# Bitwig can silently drop a toggle or a change sent while it is still sending, so
+# the FX tools wait for this much silence first. A dump can pause for 0.5s
+_BANK_QUIET = 1.0
+_BANK_QUIET_TIMEOUT = 15.0
+_ECHO_TIMEOUT = 2.0  # An idle Bitwig reports a change well within this
+_FX_TOOLS = frozenset({"list_fx_tracks", "set_fx_track_volume", "toggle_fx_track_mute"})
 
 # DrivenByMoss action slots used to activate and deactivate tracks
 _ACTIVATE_SLOT = 5
@@ -500,6 +515,53 @@ def get_bitwig_tools() -> List[Tool]:
                     },
                 },
                 "required": ["slot"],
+            },
+        ),
+        # FX (effect) track tools
+        Tool(
+            name="list_fx_tracks",
+            description=(
+                "List the FX (effect/return) tracks with volume, pan, mute and VU. "
+                "These are not part of list_tracks and have their own numbering."
+            ),
+            inputSchema={"type": "object", "properties": {}},
+        ),
+        Tool(
+            name="set_fx_track_volume",
+            description=(
+                "Set the volume of an FX (effect/return) track. Requires Bitwig "
+                "Settings → Controllers → Takeover Mode = Immediate; in pickup modes "
+                "Bitwig ignores the value."
+            ),
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "fx_index": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "description": "FX track index (1-based), from list_fx_tracks",
+                    },
+                    "volume": {
+                        "type": "number",
+                        "description": "Volume value (0-128, where 64 is 0dB)",
+                    },
+                },
+                "required": ["fx_index", "volume"],
+            },
+        ),
+        Tool(
+            name="toggle_fx_track_mute",
+            description="Toggle mute on an FX (effect/return) track",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "fx_index": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "description": "FX track index (1-based), from list_fx_tracks",
+                    },
+                },
+                "required": ["fx_index"],
             },
         ),
         # Clip launcher / live looping tools
@@ -1081,6 +1143,261 @@ def _unconfirmed_text(track_index: int, command: str) -> str:
     )
 
 
+def _on_fx_bank(controller: BitwigOSCController) -> bool:
+    """Whether the track bank is on the effect tracks, as far as we can tell.
+
+    A /refresh sends the track data before the flag, so effect tracks under
+    /track/ count too.
+    """
+    server = controller.server
+    return (
+        server.fx_bank_active is True or server.get_message("/track/1/type") == "effect"
+    )
+
+
+async def _settle(controller: BitwigOSCController) -> None:
+    """Wait until Bitwig has stopped sending."""
+    server = controller.server
+    await asyncio.to_thread(
+        server.wait_until,
+        lambda: time.monotonic() - server.last_state_change >= _BANK_QUIET,
+        _BANK_QUIET_TIMEOUT,
+    )
+
+
+async def _refresh_fully(controller: BitwigOSCController) -> bool:
+    """Ask for the full state and wait until Bitwig has finished sending it.
+
+    Returns False if Bitwig was still sending when the wait timed out.
+    """
+    since = time.monotonic()
+    controller.client.refresh()
+    return await asyncio.to_thread(
+        controller.server.wait_for_quiet,
+        since,
+        quiet=_BANK_QUIET,
+        timeout=_BANK_QUIET_TIMEOUT,
+    )
+
+
+async def _switch_bank(controller: BitwigOSCController, to_fx: bool) -> bool:
+    """Toggle the track bank and wait for Bitwig to report the new state.
+
+    The flag arrives after the track data, so what was filed during the switch
+    can't be trusted: callers must clear it and refresh.
+    """
+    server = controller.server
+
+    async def reported() -> bool:
+        return await asyncio.to_thread(
+            server.wait_for_value,
+            TRACK_BANK_ADDRESS,
+            lambda v: v is not None and bool(v) == to_fx,
+            _BANK_SWITCH_TIMEOUT,
+        )
+
+    await _settle(controller)
+    # Forget the old flag so that only a new report confirms the switch
+    server.received_messages.pop(TRACK_BANK_ADDRESS, None)
+    controller.client.toggle_track_bank()
+    confirmed = await reported()
+    if not confirmed:
+        # The report may have been lost; /refresh sends the flag again
+        await _refresh_fully(controller)
+        confirmed = await reported()
+    if confirmed:
+        await asyncio.to_thread(time.sleep, _STRAGGLER_DELAY)
+    return confirmed
+
+
+async def _resync_tracks(controller: BitwigOSCController) -> bool:
+    """Drop everything cached for both banks and ask Bitwig again.
+
+    For when a switch wasn't confirmed, so we don't know which bank is active.
+    """
+    controller.server.fx_bank_active = None
+    controller.server.clear_prefix("/track/")
+    controller.server.clear_prefix("/fxtrack/")
+    return await _refresh_state(controller)
+
+
+async def _leave_fx_bank(controller: BitwigOSCController) -> None:
+    """Switch back to the instrument tracks and reload them.
+
+    Raises:
+        RuntimeError: If Bitwig doesn't confirm the switch
+    """
+    if not await _switch_bank(controller, to_fx=False):
+        await _resync_tracks(controller)
+        raise RuntimeError(
+            "Bitwig did not confirm the switch back from the FX tracks. The track "
+            "bank may still be on FX tracks: check it in Bitwig before using track "
+            "tools."
+        )
+    controller.server.clear_prefix("/track/")
+    await _refresh_fully(controller)
+
+
+@asynccontextmanager
+async def fx_bank(controller: BitwigOSCController) -> AsyncIterator[bool]:
+    """Point the track bank at the effect tracks, and switch back afterwards.
+
+    Inside, the effect tracks are cached under /fxtrack/{n}/... while commands are
+    still sent to /track/{n}/...
+
+    Yields:
+        False if Bitwig was still sending when the refresh wait timed out
+
+    Raises:
+        RuntimeError: If Bitwig doesn't confirm a switch
+    """
+    async with bank_lock:
+        if _on_fx_bank(controller):
+            controller.server.fx_bank_active = True
+        elif not await _switch_bank(controller, to_fx=True):
+            await _resync_tracks(controller)
+            # The toggle may have worked and only the report got lost
+            if _on_fx_bank(controller):
+                controller.server.fx_bank_active = True
+                await _leave_fx_bank(controller)
+            raise RuntimeError("Bitwig did not confirm the switch to the FX tracks")
+
+        try:
+            controller.server.clear_prefix("/fxtrack/")
+            yield await _refresh_fully(controller)
+        finally:
+            await _leave_fx_bank(controller)
+
+
+async def restore_instrument_bank(controller: BitwigOSCController) -> None:
+    """At startup, switch back if an earlier run left the bank on the FX tracks."""
+    async with bank_lock:
+        await asyncio.to_thread(
+            controller.server.wait_until,
+            lambda: controller.server.get_message("/track/1/type") is not None,
+            get_settings().refresh_timeout,
+        )
+        if _on_fx_bank(controller):
+            logger.warning("Track bank was left on the FX tracks, switching back")
+            await _leave_fx_bank(controller)
+
+
+def _fx_track_indices(controller: BitwigOSCController) -> List[int]:
+    """The effect tracks cached by the current fx_bank block."""
+    get = controller.server.get_message
+    indices: List[int] = []
+    for i in range(1, get_settings().track_bank_size + 1):
+        prefix = f"/fxtrack/{i}/"
+        # The type check guards against instrument tracks, should the bank not
+        # be where we think it is
+        if get(prefix + "exists") in (0, False) or get(prefix + "type") != "effect":
+            break
+        indices.append(i)
+    return indices
+
+
+def _require_fx_track(controller: BitwigOSCController, fx_index: int) -> None:
+    indices = _fx_track_indices(controller)
+    if fx_index not in indices:
+        valid = f"valid values are 1-{indices[-1]}" if indices else "there are none"
+        raise ValueError(f"FX track {fx_index} not found: {valid}")
+
+
+def _read_fx_tracks(controller: BitwigOSCController) -> str:
+    get = controller.server.get_message
+    tracks = []
+    for i in _fx_track_indices(controller):
+        prefix = f"/fxtrack/{i}/"
+        lines = [f"FX Track {i}: {get(prefix + 'name')}"]
+        for key, label in (
+            ("type", "Type"),
+            ("volume", "Volume"),
+            ("pan", "Pan"),
+            ("mute", "Mute"),
+            ("vu", "VU"),
+        ):
+            value = get(prefix + key)
+            if value is not None:
+                lines.append(f"  {label}: {bool(value) if key == 'mute' else value}")
+        tracks.append("\n".join(lines))
+    if not tracks:
+        return "No FX tracks found"
+    return "FX Tracks:\n\n" + "\n\n".join(tracks)
+
+
+async def _confirm_fx_value(
+    controller: BitwigOSCController,
+    fx_index: int,
+    field: str,
+    predicate: Callable[[Any], bool],
+) -> bool:
+    server = controller.server
+    address = f"/fxtrack/{fx_index}/{field}"
+    if await asyncio.to_thread(
+        server.wait_for_value, address, predicate, _ECHO_TIMEOUT
+    ):
+        return True
+    await _refresh_fully(controller)
+    return predicate(server.get_message(address))
+
+
+async def _execute_fx_tool(
+    controller: BitwigOSCController, name: str, arguments: Dict[str, Any]
+) -> str:
+    """Run one of the FX track tools. Arguments are checked before switching banks."""
+    if name == "list_fx_tracks":
+        async with fx_bank(controller) as settled:
+            text = _read_fx_tracks(controller)
+            if not settled:
+                text += _incomplete_note(controller)
+        return text
+
+    fx_index = arguments.get("fx_index")
+    if fx_index is None:
+        raise ValueError("Missing required argument: fx_index")
+    if type(fx_index) is not int or fx_index < 1:
+        raise ValueError("Invalid fx_index: must be a positive integer")
+
+    if name == "set_fx_track_volume":
+        volume = arguments.get("volume")
+        if volume is None:
+            raise ValueError("Missing required argument: volume")
+        if not isinstance(volume, (int, float)) or volume < 0 or volume > 128:
+            raise ValueError("Invalid volume: must be between 0 and 128")
+
+        async with fx_bank(controller):
+            _require_fx_track(controller, fx_index)
+            controller.client.set_track_volume(fx_index, volume)
+            # Bitwig reports whole numbers, and 127 at most
+            confirmed = await _confirm_fx_value(
+                controller,
+                fx_index,
+                "volume",
+                lambda v: v is not None and abs(v - min(volume, 127)) < 1,
+            )
+        done = f"FX track {fx_index} volume set to {volume}"
+    else:
+        async with fx_bank(controller):
+            _require_fx_track(controller, fx_index)
+            muted = bool(controller.server.get_message(f"/fxtrack/{fx_index}/mute"))
+            controller.client.toggle_track_mute(fx_index)
+            confirmed = await _confirm_fx_value(
+                controller,
+                fx_index,
+                "mute",
+                lambda v: v is not None and bool(v) != muted,
+            )
+        done = f"FX track {fx_index} {'unmuted' if muted else 'muted'}"
+
+    if confirmed:
+        return done
+    command = "volume" if name == "set_fx_track_volume" else "mute toggle"
+    return (
+        f"FX track {fx_index} {command} sent, but Bitwig did not confirm it. "
+        "Check with list_fx_tracks."
+    )
+
+
 def _level_line(label: str, values: List[float]) -> tuple[str, str]:
     """A check_levels report line for one track, and its status."""
     if not values:
@@ -1332,6 +1649,23 @@ async def execute_tool(
     Raises:
         ValueError: If tool name is unknown or arguments are invalid
     """
+    if name in _FX_TOOLS:
+        try:
+            # Shielded: a cancelled request must not leave the bank on the FX tracks
+            text = await asyncio.shield(_execute_fx_tool(controller, name, arguments))
+        except Exception as e:
+            logger.exception(f"Error executing tool {name}: {e}")
+            text = f"Error: {e}"
+        return [TextContent(type="text", text=text)]
+
+    async with bank_lock:
+        return await _execute_tool(controller, name, arguments)
+
+
+async def _execute_tool(
+    controller: BitwigOSCController, name: str, arguments: Dict[str, Any]
+) -> List[TextContent]:
+    """Run a tool that works on the instrument track bank."""
     try:
         if name == "transport_play":
             controller.client.play()

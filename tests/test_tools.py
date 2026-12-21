@@ -47,6 +47,9 @@ def test_get_bitwig_tools():
         "list_tracks",
         "get_track_info",
         "check_levels",
+        "list_fx_tracks",
+        "set_fx_track_volume",
+        "toggle_fx_track_mute",
         "set_track_record_quantization",
         "set_launcher_post_recording_action",
         "set_launcher_default_quantization",
@@ -1113,6 +1116,7 @@ def _controller_with_messages(messages):
     """Controller mock whose OSC server returns values from a dict."""
     controller = MagicMock()
     controller.client = MagicMock()
+    controller.server.fx_bank_active = None
     controller.server.get_message.side_effect = messages.get
     controller.server.wait_for_quiet.return_value = True
     controller.server.wait_until.return_value = True
