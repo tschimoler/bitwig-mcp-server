@@ -13,6 +13,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 from mcp.types import TextContent, Tool
 
+from bitwig_mcp_server.macos import bring_bitwig_to_front
 from bitwig_mcp_server.mcp.resources import (
     _read_track_resource,
     _read_track_sends_resource,
@@ -24,6 +25,15 @@ from bitwig_mcp_server.utils.device_recommender import BitwigDeviceRecommender
 
 # Set up logging
 logger = logging.getLogger(__name__)
+
+# Held by anything that fires actions, so two action sequences can't interleave
+_action_lock = asyncio.Lock()
+
+# DrivenByMoss action slots used to activate and deactivate tracks
+_ACTIVATE_SLOT = 5
+_DEACTIVATE_SLOT = 6
+_FOCUS_TRACK_HEADERS_SLOT = 16
+_TOGGLE_DEACTIVATED_TRACKS_SLOT = 17
 
 
 def get_bitwig_tools() -> List[Tool]:
@@ -420,6 +430,50 @@ def get_bitwig_tools() -> List[Tool]:
             },
         ),
         # Project and action tools
+        Tool(
+            name="activate_track",
+            description=(
+                "Activate a track, including one hidden because it is deactivated."
+                " Brings Bitwig to the front (macOS only), so Bitwig must be "
+                "a window on the same desktop as Claude, not in a full-screen space. "
+                "The result can't be confirmed yet."
+            ),
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "track_index": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "description": (
+                            "Track index (1-based), counting deactivated tracks"
+                        ),
+                    },
+                },
+                "required": ["track_index"],
+            },
+        ),
+        Tool(
+            name="deactivate_track",
+            description=(
+                "Deactivate a track, including one hidden because it is deactivated."
+                " Disarms it first. Brings Bitwig to the front (macOS only), so Bitwig must be "
+                "a window on the same desktop as Claude, not in a full-screen space. "
+                "The result can't be confirmed yet."
+            ),
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "track_index": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "description": (
+                            "Track index (1-based), counting deactivated tracks"
+                        ),
+                    },
+                },
+                "required": ["track_index"],
+            },
+        ),
         Tool(
             name="new_project",
             description=(
@@ -1127,6 +1181,88 @@ def _require_mapped_slot(slot: int, settings: Settings) -> None:
         )
 
 
+async def _set_track_active(
+    controller: BitwigOSCController, arguments: Dict[str, Any], active: bool
+) -> str:
+    """Activate or deactivate a track through Bitwig's own actions.
+
+    Bitwig ignores these actions unless it is the frontmost app, and hidden
+    (deactivated) tracks can't be selected, so they are shown for the duration.
+    """
+    track_index = arguments.get("track_index")
+
+    if track_index is None:
+        raise ValueError("Missing required argument: track_index")
+
+    if type(track_index) is not int or track_index < 1:
+        raise ValueError("Invalid track_index: must be a positive integer")
+
+    settings = get_settings()
+    action_slot = _ACTIVATE_SLOT if active else _DEACTIVATE_SLOT
+    # Check every slot before sending anything
+    for slot in (
+        action_slot,
+        _FOCUS_TRACK_HEADERS_SLOT,
+        _TOGGLE_DEACTIVATED_TRACKS_SLOT,
+    ):
+        _require_mapped_slot(slot, settings)
+
+    get = controller.server.get_message
+
+    def exists() -> bool:
+        return get(f"/track/{track_index}/exists") not in (0, False) and bool(
+            get(f"/track/{track_index}/name")
+        )
+
+    verb = "Activate" if active else "Deactivate"
+    async with _action_lock:
+        # Nothing is sent unless Bitwig is in front, so the toggle stays in step
+        await bring_bitwig_to_front(verb)
+
+        # A toggle: the finally block sends it again to hide the tracks
+        controller.client.run_action(_TOGGLE_DEACTIVATED_TRACKS_SLOT)
+        try:
+            await asyncio.sleep(settings.show_tracks_delay)
+            controller.client.select_track(track_index)
+            await asyncio.sleep(settings.select_track_delay)
+
+            # Selecting a missing track does nothing, so the action would hit
+            # whichever track was selected before
+            if not exists():
+                await _refresh_track(controller, track_index)
+                if not exists():
+                    raise ValueError(f"Track {track_index} not found")
+            # Read now: the index only means this track while all are showing
+            track_name = get(f"/track/{track_index}/name")
+
+            if not active:
+                # Selecting can arm a track, and arm can't be cleared once it's
+                # deactivated
+                controller.client.set_track_record_arm(track_index, False)
+                if not await _confirm_track_flag(
+                    controller, track_index, "recarm", False
+                ):
+                    raise ValueError(
+                        f"Bitwig didn't confirm that track {track_index} is disarmed, "
+                        "so it wasn't deactivated"
+                    )
+
+            controller.client.run_action(_FOCUS_TRACK_HEADERS_SLOT)
+            await asyncio.sleep(settings.focus_track_header_delay)
+            controller.client.run_action(action_slot)
+        finally:
+            # Bitwig can drop an action sent right after the previous one
+            try:
+                await asyncio.sleep(settings.hide_tracks_delay)
+            finally:
+                controller.client.run_action(_TOGGLE_DEACTIVATED_TRACKS_SLOT)
+
+    return (
+        f'{verb} sent to track {track_index} ("{track_name}"). '
+        "The server can't confirm whether a track is active yet (PRU-12); check Bitwig."
+    )
+
+
 async def _new_project(controller: BitwigOSCController) -> str:
     """Open a project from the default template and turn its audio engine on."""
     settings = get_settings()
@@ -1463,8 +1599,16 @@ async def execute_tool(
                 )
             ]
 
+        elif name in ("activate_track", "deactivate_track"):
+            text = await _set_track_active(
+                controller, arguments, active=name == "activate_track"
+            )
+            return [TextContent(type="text", text=text)]
+
         elif name == "new_project":
-            return [TextContent(type="text", text=await _new_project(controller))]
+            async with _action_lock:
+                text = await _new_project(controller)
+            return [TextContent(type="text", text=text)]
 
         elif name == "run_action":
             slot = arguments.get("slot")
@@ -1476,7 +1620,8 @@ async def execute_tool(
                 raise ValueError("Invalid slot: must be an integer from 1 to 20")
 
             _require_mapped_slot(slot, get_settings())
-            controller.client.run_action(slot)
+            async with _action_lock:
+                controller.client.run_action(slot)
             return [TextContent(type="text", text=f"Action {slot} sent")]
 
         elif name == "add_track":

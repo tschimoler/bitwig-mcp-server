@@ -97,6 +97,10 @@ The Bitwig MCP Server provides the following tools:
 
 - **new_project**: Open a new project from Bitwig's default template and turn its audio engine on
 - **run_action**: Run a DrivenByMoss action slot (1-20)
+- **activate_track** / **deactivate_track**: Activate or deactivate a track, including one
+  hidden because it is deactivated (macOS only, result not confirmed). Bitwig must be a
+  window on the same desktop as Claude, not in a full-screen space. `deactivate_track`
+  disarms the track first
 
 In DrivenByMoss's OSC settings, set Action 1 to Bitwig's "New project" action and
 Action 2 to "Activate Engine for Project". In Bitwig, turn on "Use a template for new
@@ -104,6 +108,17 @@ projects". **A slot with no action mapped runs Undo**, so only slots listed in
 `BITWIG_MCP_MAPPED_ACTION_SLOTS` (a JSON list, default 1-17) are run. Change the slot
 numbers with `BITWIG_MCP_NEW_PROJECT_ACTION_SLOT` and
 `BITWIG_MCP_ACTIVATE_ENGINE_ACTION_SLOT` (0 sends `/project/engine` instead).
+
+`activate_track` and `deactivate_track` also need these actions: 5 Activate, 6
+Deactivate, 16 Focus Track Header Area, and 17 the toggle that shows or hides
+deactivated tracks. Start with deactivated tracks hidden, because slot 17 is a toggle.
+Bitwig ignores these actions unless it is in front, so the tools bring it forward with
+`osascript`; macOS may ask you to allow it to control Bitwig and System Events. **Keep
+Bitwig as a window on the same desktop as Claude, not in a full-screen space.** If Bitwig
+doesn't come to the front, nothing is sent. The app name (`BITWIG_MCP_BITWIG_APP_NAME`)
+and the waits between steps (`BITWIG_MCP_BRING_TO_FRONT_DELAY`,
+`BITWIG_MCP_SHOW_TRACKS_DELAY`, `BITWIG_MCP_SELECT_TRACK_DELAY`,
+`BITWIG_MCP_FOCUS_TRACK_HEADER_DELAY`, `BITWIG_MCP_HIDE_TRACKS_DELAY`) can be changed.
 
 ### Information
 

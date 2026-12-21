@@ -42,6 +42,8 @@ def test_get_bitwig_tools():
         "add_track",
         "new_project",
         "run_action",
+        "activate_track",
+        "deactivate_track",
         "list_tracks",
         "get_track_info",
         "check_levels",
@@ -1687,3 +1689,208 @@ async def test_list_tracks_waits_for_the_last_slot_of_a_full_bank(monkeypatch):
 
     quiet.assert_not_called()
     assert "Track 2: Bass" in result[0].text
+
+
+def _track_active_controller(
+    monkeypatch, returncode=0, stderr=b"", frontmost=(b"true",), disarms=True
+):
+    """Controller, osascript and sleep fakes that record calls in one list.
+
+    frontmost holds the answer to each frontmost check; the last one repeats.
+    """
+    calls = []
+    answers = list(frontmost)
+    controller = _controller_with_messages(
+        {
+            "/track/1/exists": 1,
+            "/track/1/name": "Grandmother",
+            # What Bitwig reports after the disarm is sent
+            "/track/1/recarm": 0 if disarms else 1,
+        }
+    )
+    controller.client.set_track_record_arm.side_effect = lambda i, armed: calls.append(
+        f"arm {i} {armed}"
+    )
+    controller.client.run_action.side_effect = lambda slot: calls.append(slot)
+    controller.client.select_track.side_effect = lambda i: calls.append(f"select {i}")
+
+    async def osascript(*args, **kwargs):
+        output = b""
+        if "frontmost" in args[2]:
+            calls.append("check")
+            output = answers.pop(0) if len(answers) > 1 else answers[0]
+        else:
+            calls.append("front")
+        process = MagicMock(returncode=returncode)
+        process.communicate = AsyncMock(return_value=(output, stderr))
+        return process
+
+    monkeypatch.setattr(
+        "bitwig_mcp_server.macos.asyncio.create_subprocess_exec", osascript
+    )
+    sleep = AsyncMock(side_effect=lambda s: calls.append(f"sleep {s}"))
+    monkeypatch.setattr("bitwig_mcp_server.mcp.tools.asyncio.sleep", sleep)
+    return controller, calls
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "tool, verb, slot",
+    [("activate_track", "Activate", 5), ("deactivate_track", "Deactivate", 6)],
+)
+async def test_set_track_active(monkeypatch, tool, verb, slot):
+    """Bitwig comes forward, hidden tracks are shown, then hidden again."""
+    controller, calls = _track_active_controller(monkeypatch)
+
+    result = await execute_tool(controller, tool, {"track_index": 1})
+
+    assert result[0].text == (
+        f'{verb} sent to track 1 ("Grandmother"). The server can\'t confirm whether '
+        "a track is active yet (PRU-12); check Bitwig."
+    )
+    disarm = [] if slot == 5 else ["arm 1 False"]
+    assert calls == [
+        "front",
+        "sleep 0.5",
+        "check",
+        17,
+        "sleep 0.3",
+        "select 1",
+        "sleep 0.3",
+        *disarm,
+        16,
+        "sleep 1.0",
+        slot,
+        "sleep 0.5",
+        17,
+    ]
+
+
+@pytest.mark.asyncio
+async def test_set_track_active_hides_tracks_after_error(monkeypatch):
+    """The toggle is sent again when a middle step raises."""
+    controller, calls = _track_active_controller(monkeypatch)
+    controller.client.select_track.side_effect = ConnectionError("send failed")
+
+    result = await execute_tool(controller, "activate_track", {"track_index": 1})
+
+    assert result[0].text == "Error: send failed"
+    assert [c for c in calls if isinstance(c, int)] == [17, 17]
+
+
+@pytest.mark.asyncio
+async def test_set_track_active_missing_track(monkeypatch):
+    """No action is fired for a track that isn't there."""
+    controller, calls = _track_active_controller(monkeypatch)
+
+    result = await execute_tool(controller, "deactivate_track", {"track_index": 9})
+
+    assert result[0].text == "Error: Track 9 not found"
+    assert [c for c in calls if isinstance(c, int)] == [17, 17]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "tool, unmapped",
+    [
+        ("activate_track", 5),
+        ("deactivate_track", 6),
+        ("activate_track", 16),
+        ("activate_track", 17),
+    ],
+)
+async def test_set_track_active_unmapped_slot(monkeypatch, tool, unmapped):
+    """Nothing is sent, not even to osascript, if a needed slot isn't mapped."""
+    mapped = [slot for slot in range(1, 18) if slot != unmapped]
+    monkeypatch.setenv("BITWIG_MCP_MAPPED_ACTION_SLOTS", str(mapped))
+    controller, calls = _track_active_controller(monkeypatch)
+
+    result = await execute_tool(controller, tool, {"track_index": 1})
+
+    assert f"Action slot {unmapped} isn't listed as mapped" in result[0].text
+    assert calls == []
+
+
+@pytest.mark.asyncio
+async def test_set_track_active_osascript_failure(monkeypatch):
+    """A failed osascript is reported and nothing is sent to Bitwig."""
+    controller, calls = _track_active_controller(
+        monkeypatch, returncode=1, stderr=b"the application is not running (-2700)\n"
+    )
+
+    result = await execute_tool(controller, "activate_track", {"track_index": 1})
+
+    assert result[0].text.startswith(
+        "Error: Couldn't bring Bitwig Studio to the front: the application is not "
+        "running (-2700). Check that Bitwig is running"
+    )
+    assert calls == ["front"]
+
+
+@pytest.mark.asyncio
+async def test_set_track_active_without_osascript(monkeypatch):
+    """Off macOS there is no osascript to run."""
+    controller, calls = _track_active_controller(monkeypatch)
+    monkeypatch.setattr(
+        "bitwig_mcp_server.macos.asyncio.create_subprocess_exec",
+        AsyncMock(side_effect=FileNotFoundError("osascript")),
+    )
+
+    result = await execute_tool(controller, "activate_track", {"track_index": 1})
+
+    assert "this needs macOS" in result[0].text
+    assert calls == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("arguments", [{}, {"track_index": 0}, {"track_index": True}])
+async def test_set_track_active_invalid_arguments(monkeypatch, arguments):
+    controller, calls = _track_active_controller(monkeypatch)
+
+    result = await execute_tool(controller, "activate_track", arguments)
+
+    assert "track_index" in result[0].text
+    assert calls == []
+
+
+@pytest.mark.asyncio
+async def test_set_track_active_waits_for_frontmost(monkeypatch):
+    """The frontmost check is retried before giving up."""
+    controller, calls = _track_active_controller(
+        monkeypatch, frontmost=(b"false", b"true\n")
+    )
+
+    result = await execute_tool(controller, "activate_track", {"track_index": 1})
+
+    assert result[0].text.startswith("Activate sent")
+    assert calls[:6] == ["front", "sleep 0.5", "check", "sleep 0.1", "check", 17]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "tool, verb", [("activate_track", "Activate"), ("deactivate_track", "Deactivate")]
+)
+async def test_set_track_active_not_frontmost(monkeypatch, tool, verb):
+    """Nothing is sent to Bitwig if it doesn't come to the front."""
+    controller, calls = _track_active_controller(monkeypatch, frontmost=(b"false",))
+
+    result = await execute_tool(controller, tool, {"track_index": 1})
+
+    assert result[0].text == (
+        f"Error: Bitwig didn't come to the front, so {verb} would be ignored. Put "
+        "Bitwig in a window on the same desktop as Claude (not full screen) and try "
+        "again."
+    )
+    assert calls.count("check") == 6
+    assert not controller.client.mock_calls
+
+
+@pytest.mark.asyncio
+async def test_deactivate_track_unconfirmed_disarm(monkeypatch):
+    """A track that may still be armed is not deactivated."""
+    controller, calls = _track_active_controller(monkeypatch, disarms=False)
+
+    result = await execute_tool(controller, "deactivate_track", {"track_index": 1})
+
+    assert "disarmed, so it wasn't deactivated" in result[0].text
+    assert [c for c in calls if isinstance(c, int)] == [17, 17]
