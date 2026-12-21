@@ -129,6 +129,12 @@ class Settings(BaseSettings):
         default=0.5, ge=0, description="Seconds to wait before hiding tracks again"
     )
 
+    # Recipes
+    recipes_path: Path = Field(
+        default=Path("~/.config/bitwig-mcp/recipes.yaml"),
+        description="Instrument and session recipes for this machine",
+    )
+
     # MCP settings
     mcp_port: int = Field(
         default=8080, description="Port for MCP server HTTP/SSE transport"

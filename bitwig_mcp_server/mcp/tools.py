@@ -22,6 +22,7 @@ from bitwig_mcp_server.mcp.resources import (
 )
 from bitwig_mcp_server.osc.controller import BitwigOSCController
 from bitwig_mcp_server.osc.server import TRACK_BANK_ADDRESS
+from bitwig_mcp_server.recipes import RecipeError, describe_recipes, load_recipes
 from bitwig_mcp_server.settings import Settings, get_settings
 from bitwig_mcp_server.utils.device_recommender import BitwigDeviceRecommender
 
@@ -58,6 +59,14 @@ def get_bitwig_tools() -> List[Tool]:
         List of Tool objects
     """
     return [
+        Tool(
+            name="list_recipes",
+            description=(
+                "List the instrument and session recipes in this machine's recipes file, "
+                "or show why the file can't be loaded"
+            ),
+            inputSchema={"type": "object", "properties": {}},
+        ),
         # Browser content discovery tools
         Tool(
             name="search_device_browser",
@@ -1667,7 +1676,15 @@ async def _execute_tool(
 ) -> List[TextContent]:
     """Run a tool that works on the instrument track bank."""
     try:
-        if name == "transport_play":
+        if name == "list_recipes":
+            path = get_settings().recipes_path.expanduser()
+            try:
+                text = describe_recipes(load_recipes(path))
+            except RecipeError as e:
+                text = f"Error: {e}"
+            return [TextContent(type="text", text=f"Recipes file: {path}\n{text}")]
+
+        elif name == "transport_play":
             controller.client.play()
             return [TextContent(type="text", text="Transport play/pause toggled")]
 

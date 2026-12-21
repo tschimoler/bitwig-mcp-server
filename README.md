@@ -126,6 +126,23 @@ and the waits between steps (`BITWIG_MCP_BRING_TO_FRONT_DELAY`,
 `BITWIG_MCP_SHOW_TRACKS_DELAY`, `BITWIG_MCP_SELECT_TRACK_DELAY`,
 `BITWIG_MCP_FOCUS_TRACK_HEADER_DELAY`, `BITWIG_MCP_HIDE_TRACKS_DELAY`) can be changed.
 
+### Recipes
+
+- **list_recipes**: List the instrument and session recipes on this machine, or show why
+  the file can't be loaded
+
+A recipe says which template track an instrument lives on and what volume, sends and arm
+state to give it. A session is a named list of recipes. Each machine has one recipes
+file, outside the repo. Copy the example and edit it to match your template:
+
+```bash
+mkdir -p ~/.config/bitwig-mcp
+cp -n docs/recipes.example.yaml ~/.config/bitwig-mcp/recipes.yaml
+```
+
+Set `BITWIG_MCP_RECIPES_PATH` to use a different file. Volumes and sends are in dB (up
+to +6, or `-inf`). Applying a recipe to Bitwig is not implemented yet.
+
 ### Information
 
 - **get_project_info**: Get information about the current Bitwig project

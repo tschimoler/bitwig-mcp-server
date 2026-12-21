@@ -63,6 +63,8 @@ def test_get_bitwig_tools():
         "enter_device_layer",
         "exit_device_layer",
         "toggle_device_window",
+        # Recipes
+        "list_recipes",
     }
 
     # Check that we have browser-related tools
