@@ -1,0 +1,274 @@
+"""Tests for the apply_recipe and apply_session tools."""
+
+from pathlib import Path
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
+
+from bitwig_mcp_server.mcp.tools import execute_tool
+from bitwig_mcp_server.recipes import load_recipes
+from bitwig_mcp_server.utils.volume import db_to_value, load_volume_table
+
+TRACKS = ["Grandmother", "NUSS", "Euro 1", "Euro 2", "Euro 3"]
+TOOLS = "bitwig_mcp_server.mcp.tools"
+EXAMPLE = Path(__file__).parent.parent / "docs" / "recipes.example.yaml"
+
+
+def _db_text(value):
+    return f"{load_volume_table()[value]} dB".replace("inf", "Inf")
+
+
+def _bitwig():
+    """A controller whose writes show up in the values Bitwig reports."""
+    state = {}
+    for i, name in enumerate(TRACKS, start=1):
+        state.update(
+            {
+                f"/track/{i}/exists": 1,
+                f"/track/{i}/name": name,
+                f"/track/{i}/recarm": 0,
+                f"/track/{i}/send/1/name": "Chompi FX",
+                f"/track/{i}/send/2/name": "H9",
+            }
+        )
+    state[f"/track/{len(TRACKS) + 1}/exists"] = 0
+
+    controller = MagicMock()
+    server = controller.server
+    server.fx_bank_active = None
+    server.get_message.side_effect = state.get
+    server.wait_until.return_value = True
+    server.wait_for_quiet.return_value = True
+    server.wait_for_address.return_value = True
+    server.received_since.return_value = False
+    server.recent_addresses.return_value = []
+
+    client = controller.client
+    client.rename_track.side_effect = lambda i, n: state.update({f"/track/{i}/name": n})
+    client.set_track_volume.side_effect = lambda i, v: state.update(
+        {f"/track/{i}/volumeStr": _db_text(v)}
+    )
+    client.set_track_send_enabled.side_effect = lambda i, m, on: state.update(
+        {f"/track/{i}/send/{m}/activated": int(on)}
+    )
+    client.set_track_send_volume.side_effect = lambda i, m, v: state.update(
+        {f"/track/{i}/send/{m}/volumeStr": _db_text(v)}
+    )
+    client.set_track_record_arm.side_effect = lambda i, on: state.update(
+        {f"/track/{i}/recarm": int(on)}
+    )
+
+    def run_action(slot):
+        if slot == 9:
+            state.update({k: 0 for k in state if k.endswith("/recarm")})
+
+    client.run_action.side_effect = run_action
+    return controller, state
+
+
+@pytest.fixture(autouse=True)
+def activate():
+    """Stand in for activation (which drives the macOS window) and the file."""
+    recipes = load_recipes(EXAMPLE)
+    with (
+        patch(f"{TOOLS}.load_recipes", return_value=recipes),
+        patch(f"{TOOLS}._set_track_active", new_callable=AsyncMock) as activate,
+        patch(f"{TOOLS}.asyncio.sleep", new_callable=AsyncMock),
+    ):
+        yield activate
+
+
+async def _run(controller, tool, **arguments):
+    result = await execute_tool(controller, tool, arguments)
+    return result[0].text
+
+
+def _sent(controller, *methods):
+    """The client calls to these methods, in order."""
+    return [c for c in controller.client.method_calls if c[0] in methods]
+
+
+@pytest.mark.asyncio
+async def test_apply_recipe_finds_track_by_name_and_sets_it_up(activate):
+    controller, state = _bitwig()
+
+    text = await _run(controller, "apply_recipe", name="nuss")
+
+    activate.assert_awaited_once_with(controller, {"track_index": 2}, active=True)
+    controller.client.set_track_volume.assert_called_once_with(2, db_to_value(-6))
+    controller.client.set_track_send_enabled.assert_called_once_with(2, 2, True)
+    controller.client.set_track_send_volume.assert_called_once_with(
+        2, 2, db_to_value(-18)
+    )
+    assert state["/track/2/recarm"] == 1
+    assert '2 "NUSS": activate sent, volume -6.' in text
+    assert "send H9 -17.8 dB" in text
+    assert "armed" in text
+    assert "Failed" not in text
+    controller.client.run_action.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_apply_recipe_renames_to_the_label():
+    controller, state = _bitwig()
+
+    text = await _run(
+        controller, "apply_recipe", name="euro", slot=3, label="Euro 3 - Plaits"
+    )
+
+    assert state["/track/5/name"] == "Euro 3 - Plaits"
+    assert '5 "Euro 3 - Plaits": activate sent, renamed from "Euro 3"' in text
+
+
+@pytest.mark.asyncio
+async def test_apply_recipe_reports_missing_track(activate):
+    controller, _ = _bitwig()
+
+    text = await _run(controller, "apply_recipe", name="labyrinth")
+
+    assert text.startswith('Error: No track named "Labyrinth". Tracks seen: ')
+    assert '"Grandmother"' in text
+    activate.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_apply_recipe_reports_missing_send_and_still_arms():
+    controller, state = _bitwig()
+    state["/track/2/send/2/name"] = "Reverb"
+
+    text = await _run(controller, "apply_recipe", name="nuss")
+
+    assert 'send H9: no send to "H9" (sends seen: "Chompi FX", "Reverb")' in text
+    controller.client.set_track_send_volume.assert_not_called()
+    assert state["/track/2/recarm"] == 1
+
+
+@pytest.mark.asyncio
+async def test_apply_recipe_reports_a_send_level_bitwig_shows_differently():
+    controller, state = _bitwig()
+    controller.client.set_track_send_volume.side_effect = lambda i, m, v: state.update(
+        {f"/track/{i}/send/{m}/volumeStr": "-30.0 dB"}
+    )
+
+    text = await _run(controller, "apply_recipe", name="nuss")
+
+    assert "H9 send level not confirmed: asked for -18.0 dB" in text
+    assert "Bitwig last reported -30.0 dB" in text
+
+
+@pytest.mark.asyncio
+async def test_apply_recipe_passes_the_recipe_error_through(activate):
+    controller, _ = _bitwig()
+
+    text = await _run(controller, "apply_recipe", name="euro", slot=5)
+
+    assert text == "Error: `euro` slot 5 isn't one of 1, 2, 3, 4"
+    activate.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "tool, arguments",
+    [
+        ("apply_recipe", {}),
+        ("apply_recipe", {"name": "euro", "slot": True}),
+        ("apply_recipe", {"name": "euro", "slot": 1, "label": " "}),
+        ("apply_session", {"name": "modular-jam", "new_project": "yes"}),
+    ],
+)
+async def test_apply_tools_reject_bad_arguments(tool, arguments):
+    controller, _ = _bitwig()
+
+    text = await _run(controller, tool, **arguments)
+
+    assert text.startswith("Error: ")
+    assert controller.client.method_calls == []
+
+
+@pytest.mark.asyncio
+async def test_apply_session_arms_only_after_every_recipe_and_global_arm_off():
+    controller, state = _bitwig()
+    state["/track/2/recarm"] = 1  # armed, and not part of the session
+
+    text = await _run(controller, "apply_session", name="modular-jam")
+
+    calls = _sent(controller, "set_track_volume", "run_action", "set_track_record_arm")
+    assert [c[0] for c in calls] == [
+        "set_track_volume",
+        "set_track_volume",
+        "set_track_volume",
+        "run_action",
+        "set_track_record_arm",
+        "set_track_record_arm",
+        "set_track_record_arm",
+    ]
+    assert calls[3].args == (9,)
+    armed = [i for i in range(1, len(TRACKS) + 1) if state[f"/track/{i}/recarm"]]
+    assert armed == [1, 3, 4]
+    assert "Failed" not in text
+
+
+@pytest.mark.asyncio
+async def test_apply_session_continues_past_a_failed_recipe():
+    controller, state = _bitwig()
+    state["/track/3/name"] = "Something else"
+
+    text = await _run(controller, "apply_session", name="modular-jam")
+
+    assert '4 "Euro 2": activate sent' in text
+    assert '1 "Grandmother": activate sent' in text
+    assert '- euro (track "Euro 1"): No track named "Euro 1"' in text
+
+
+@pytest.mark.asyncio
+async def test_apply_session_leaves_arm_alone_when_nothing_was_set_up(activate):
+    controller, _ = _bitwig()
+    activate.side_effect = RuntimeError("Bitwig didn't come to the front")
+
+    text = await _run(controller, "apply_session", name="modular-jam")
+
+    assert text.count("didn't come to the front") == 3
+    controller.client.run_action.assert_not_called()
+    controller.client.set_track_record_arm.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_apply_session_reports_tracks_global_arm_off_left_armed():
+    controller, state = _bitwig()
+    state["/track/2/recarm"] = 1
+    controller.client.run_action.side_effect = None
+
+    text = await _run(controller, "apply_session", name="modular-jam")
+
+    assert 'still armed after Global Arm Off: 2 "NUSS"' in text
+
+
+@pytest.mark.asyncio
+async def test_apply_session_opens_the_new_project_first():
+    controller, _ = _bitwig()
+    order = []
+
+    with patch(f"{TOOLS}._new_project", new_callable=AsyncMock) as new_project:
+        new_project.side_effect = lambda c: order.append("new") or "New project opened"
+        controller.client.refresh.side_effect = lambda: order.append("refresh")
+        text = await _run(
+            controller, "apply_session", name="modular-jam", new_project=True
+        )
+
+    assert order[0] == "new"
+    assert text.startswith("New project opened\n")
+
+
+@pytest.mark.asyncio
+async def test_apply_session_refuses_up_front_without_the_arm_off_slot():
+    controller, _ = _bitwig()
+
+    with patch(f"{TOOLS}._new_project", new_callable=AsyncMock) as new_project:
+        with patch(f"{TOOLS}.get_settings") as settings:
+            settings.return_value.mapped_action_slots = [1, 2]
+            text = await _run(
+                controller, "apply_session", name="modular-jam", new_project=True
+            )
+
+    assert "Action slot 9 isn't listed as mapped" in text
+    new_project.assert_not_awaited()

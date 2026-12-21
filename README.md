@@ -142,7 +142,15 @@ cp -n docs/recipes.example.yaml ~/.config/bitwig-mcp/recipes.yaml
 
 Set `BITWIG_MCP_RECIPES_PATH` to use a different file. Volumes and sends are in dB (up
 to +6, or `-inf`). Pan runs from -100 (hard left) to +100 (hard right), with 0 as centre.
-Applying a recipe to Bitwig is not implemented yet.
+
+- **apply_recipe** (`name`, `slot?`, `label?`): Activate the instrument's template track
+  (found by name), then set its label, volume, sends and arm
+- **apply_session** (`name`, `new_project?`): Apply every recipe in a session, optionally
+  in a new project, then disarm all tracks and arm those whose recipe says so
+
+Both need the actions `activate_track` uses; `apply_session` also needs action 9 (Global
+Arm Off). Neither sets pan yet. Activation can't be confirmed yet. Running a recipe with a `label` renames the
+track, so applying it again won't find the template name.
 
 ### Information
 

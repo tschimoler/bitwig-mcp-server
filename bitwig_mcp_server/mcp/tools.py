@@ -23,7 +23,12 @@ from bitwig_mcp_server.mcp.resources import (
 )
 from bitwig_mcp_server.osc.controller import BitwigOSCController
 from bitwig_mcp_server.osc.server import TRACK_BANK_ADDRESS
-from bitwig_mcp_server.recipes import RecipeError, describe_recipes, load_recipes
+from bitwig_mcp_server.recipes import (
+    RecipeError,
+    ResolvedRecipe,
+    describe_recipes,
+    load_recipes,
+)
 from bitwig_mcp_server.settings import Settings, get_settings
 from bitwig_mcp_server.utils.device_recommender import BitwigDeviceRecommender
 from bitwig_mcp_server.utils.volume import (
@@ -55,8 +60,10 @@ _FX_TOOLS = frozenset({"list_fx_tracks", "set_fx_track_volume", "toggle_fx_track
 # DrivenByMoss action slots used to activate and deactivate tracks
 _ACTIVATE_SLOT = 5
 _DEACTIVATE_SLOT = 6
+_GLOBAL_ARM_OFF_SLOT = 9
 _FOCUS_TRACK_HEADERS_SLOT = 16
 _TOGGLE_DEACTIVATED_TRACKS_SLOT = 17
+_MAX_SENDS = 8  # Sends searched for an FX track's name
 
 
 def get_bitwig_tools() -> List[Tool]:
@@ -73,6 +80,56 @@ def get_bitwig_tools() -> List[Tool]:
                 "or show why the file can't be loaded"
             ),
             inputSchema={"type": "object", "properties": {}},
+        ),
+        Tool(
+            name="apply_recipe",
+            description=(
+                "Set up one instrument from the recipes file in the open project: "
+                "activate its template track, then set its label, volume, sends and "
+                "arm. Brings Bitwig to the front (macOS only). Reports anything "
+                "Bitwig didn't confirm."
+            ),
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "name": {
+                        "type": "string",
+                        "description": "Instrument name, as shown by list_recipes",
+                    },
+                    "slot": {
+                        "type": "integer",
+                        "description": "Which slot, for instruments that have them",
+                    },
+                    "label": {
+                        "type": "string",
+                        "description": "New name for the track",
+                    },
+                },
+                "required": ["name"],
+            },
+        ),
+        Tool(
+            name="apply_session",
+            description=(
+                "Set up every instrument of a session from the recipes file, then "
+                "disarm all tracks and arm the ones whose recipe says so. Brings "
+                "Bitwig to the front (macOS only). Takes a while: allow several "
+                "seconds per instrument."
+            ),
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "name": {
+                        "type": "string",
+                        "description": "Session name, as shown by list_recipes",
+                    },
+                    "new_project": {
+                        "type": "boolean",
+                        "description": "Open a new project from the template first",
+                    },
+                },
+                "required": ["name"],
+            },
         ),
         # Browser content discovery tools
         Tool(
@@ -1432,6 +1489,38 @@ def _fader_value(name: str, value: Any) -> float:
     return min(value, 127)
 
 
+async def _write_level(
+    controller: BitwigOSCController,
+    address: str,
+    write: Callable[[], None],
+    expected: float,
+    track_index: int,
+) -> bool:
+    """Send a level and wait for Bitwig to show the expected dB at `address`."""
+
+    def shows_expected(text: Any) -> bool:
+        try:
+            return text is not None and parse_volume_str(text) == expected
+        except ValueError:
+            return False
+
+    write()
+    # Bitwig pushes level changes by itself. Refreshing straight away would queue
+    # that update behind the refresh flood, so only refresh if it doesn't come.
+    await asyncio.to_thread(
+        controller.server.wait_until,
+        lambda: shows_expected(controller.server.get_message(address)),
+        _VOLUME_PUSH_WAIT,
+    )
+    return await _confirm_value(
+        controller,
+        address,
+        shows_expected,
+        f"/track/{track_index}/{_LAST_TRACK_FIELD}",
+        _FLAG_RETRY_DELAY,
+    )
+
+
 async def _set_track_volume_db(
     controller: BitwigOSCController, track_index: int, volume_db: Any
 ) -> str:
@@ -1447,26 +1536,12 @@ async def _set_track_volume_db(
     expected = load_volume_table()[value]
     address = f"/track/{track_index}/volumeStr"
 
-    def shows_expected(text: Any) -> bool:
-        try:
-            return text is not None and parse_volume_str(text) == expected
-        except ValueError:
-            return False
-
-    controller.client.set_track_volume(track_index, value)
-    # Bitwig pushes volume changes by itself. Refreshing straight away would queue
-    # that update behind the refresh flood, so only refresh if it doesn't come.
-    await asyncio.to_thread(
-        controller.server.wait_until,
-        lambda: shows_expected(controller.server.get_message(address)),
-        _VOLUME_PUSH_WAIT,
-    )
-    if await _confirm_value(
+    if await _write_level(
         controller,
         address,
-        shows_expected,
-        f"/track/{track_index}/{_LAST_TRACK_FIELD}",
-        _FLAG_RETRY_DELAY,
+        lambda: controller.client.set_track_volume(track_index, value),
+        expected,
+        track_index,
     ):
         return (
             f"Track {track_index} volume {format_db(expected)} dB "
@@ -1714,6 +1789,301 @@ async def _new_project(controller: BitwigOSCController) -> str:
     return f'New project "{name}" opened from the template. Audio engine: {engine}'
 
 
+async def _find_track(controller: BitwigOSCController, track_name: str) -> int:
+    """The index of the one track with exactly this name.
+
+    Raises:
+        ValueError: If there is no such track, or more than one
+    """
+    settled, last = await _refresh_tracks(controller)
+    get = controller.server.get_message
+    names = {
+        i: get(f"/track/{i}/name")
+        for i in range(1, last + 1)
+        if get(f"/track/{i}/exists") not in (0, False) and get(f"/track/{i}/name")
+    }
+    found = [i for i, name in names.items() if name == track_name]
+    if len(found) == 1:
+        return found[0]
+    if found:
+        indices = ", ".join(map(str, found))
+        raise ValueError(f'More than one track is named "{track_name}" ({indices})')
+
+    seen = ", ".join(f'"{name}"' for name in names.values()) or "none"
+    text = f'No track named "{track_name}". Tracks seen: {seen}'
+    if not settled:
+        text += " (Bitwig was still sending, so this list may be incomplete)"
+    raise ValueError(text)
+
+
+async def _find_send(
+    controller: BitwigOSCController, track_index: int, fx_name: str
+) -> int:
+    """The index of the send that goes to the named FX track.
+
+    Raises:
+        ValueError: If the track has no such send
+    """
+
+    def names() -> List[Any]:
+        return [
+            controller.server.get_message(f"/track/{track_index}/send/{m}/name")
+            for m in range(1, _MAX_SENDS + 1)
+        ]
+
+    if fx_name not in names():
+        # A track's sends can arrive after the rest of it
+        await _refresh_fully(controller)
+    found = names()
+    if fx_name not in found:
+        seen = ", ".join(f'"{name}"' for name in found if name) or "none"
+        raise ValueError(f'no send to "{fx_name}" (sends seen: {seen})')
+    return found.index(fx_name) + 1
+
+
+async def _apply_send(
+    controller: BitwigOSCController, track_index: int, fx_name: str, db: float
+) -> tuple[str, List[str]]:
+    """Enable one send and set its level.
+
+    Returns:
+        What was set, and what Bitwig didn't confirm
+    """
+    send = await _find_send(controller, track_index, fx_name)
+    prefix = f"/track/{track_index}/send/{send}"
+    value = db_to_value(db)
+    expected = load_volume_table()[value]
+    problems = []
+
+    controller.client.set_track_send_enabled(track_index, send, True)
+    if not await _confirm_value(
+        controller,
+        f"{prefix}/activated",
+        bool,
+        f"/track/{track_index}/{_LAST_TRACK_FIELD}",
+        _FLAG_RETRY_DELAY,
+    ):
+        problems.append(f"Bitwig didn't confirm the {fx_name} send is enabled")
+
+    if not await _write_level(
+        controller,
+        f"{prefix}/volumeStr",
+        lambda: controller.client.set_track_send_volume(track_index, send, value),
+        expected,
+        track_index,
+    ):
+        reported = controller.server.get_message(f"{prefix}/volumeStr")
+        problems.append(
+            f"{fx_name} send level not confirmed: asked for {format_db(db)} dB, "
+            f"Bitwig last reported {reported}"
+        )
+        return f"{fx_name} level unconfirmed", problems
+    return f"{fx_name} {format_db(expected)} dB", problems
+
+
+class _AppliedTrack:
+    """What applying one recipe did to its track."""
+
+    def __init__(self, recipe: ResolvedRecipe, index: int) -> None:
+        self.recipe = recipe
+        self.index = index
+        self.name = recipe.track
+        self.done = ["activate sent"]
+        self.problems: List[str] = []
+
+    @property
+    def title(self) -> str:
+        return f'{self.index} "{self.name}"'
+
+    def line(self) -> str:
+        return f"{self.title}: {', '.join(self.done)}"
+
+
+async def _apply_track(
+    controller: BitwigOSCController, recipe: ResolvedRecipe
+) -> _AppliedTrack:
+    """Activate a recipe's track and set its label, volume and sends, but not arm.
+
+    A step that fails is noted on the result and the later steps still run.
+
+    Raises:
+        ValueError, RuntimeError: If the track can't be found or activated
+    """
+    index = await _find_track(controller, recipe.track)
+    # Bitwig can drop the toggle that shows hidden tracks while it is still sending
+    await _settle(controller)
+    await _set_track_active(controller, {"track_index": index}, active=True)
+    await _settle(controller)
+    applied = _AppliedTrack(recipe, index)
+
+    if recipe.label is not None:
+        try:
+            controller.client.rename_track(index, recipe.label)
+            if await _confirm_value(
+                controller,
+                f"/track/{index}/name",
+                lambda v: v == recipe.label,
+                f"/track/{index}/{_LAST_TRACK_FIELD}",
+                _FLAG_RETRY_DELAY,
+            ):
+                applied.name = recipe.label
+                applied.done.append(f'renamed from "{recipe.track}"')
+            else:
+                applied.problems.append(
+                    f'Bitwig didn\'t confirm the rename to "{recipe.label}"'
+                )
+        except Exception as e:
+            applied.problems.append(f"rename: {e}")
+
+    if recipe.volume_db is not None:
+        try:
+            value = db_to_value(recipe.volume_db)
+            expected = load_volume_table()[value]
+            if await _write_level(
+                controller,
+                f"/track/{index}/volumeStr",
+                lambda: controller.client.set_track_volume(index, value),
+                expected,
+                index,
+            ):
+                applied.done.append(f"volume {format_db(expected)} dB")
+            else:
+                reported = controller.server.get_message(f"/track/{index}/volumeStr")
+                applied.problems.append(
+                    f"volume not confirmed: asked for {format_db(recipe.volume_db)} "
+                    f"dB, Bitwig last reported {reported}"
+                )
+        except Exception as e:
+            applied.problems.append(f"volume: {e}")
+
+    for fx_name, db in recipe.sends.items():
+        try:
+            done, problems = await _apply_send(controller, index, fx_name, db)
+            applied.done.append(f"send {done}")
+            applied.problems.extend(problems)
+        except Exception as e:
+            applied.problems.append(f"send {fx_name}: {e}")
+
+    return applied
+
+
+async def _arm_track(controller: BitwigOSCController, applied: _AppliedTrack) -> None:
+    try:
+        controller.client.set_track_record_arm(applied.index, True)
+        if await _confirm_track_flag(controller, applied.index, "recarm", True):
+            applied.done.append("armed")
+        else:
+            applied.problems.append("Bitwig didn't confirm the track is armed")
+    except Exception as e:
+        applied.problems.append(f"arm: {e}")
+
+
+def _recipe_report(
+    applied: List[_AppliedTrack], failures: List[str], notes: List[str]
+) -> str:
+    """One line per track, then everything that failed or wasn't confirmed."""
+    lines = list(notes)
+    lines += [track.line() for track in applied]
+    failed = failures + [
+        f"{track.title}: {problem}" for track in applied for problem in track.problems
+    ]
+    if failed:
+        lines += ["", "Failed or not confirmed:", *(f"- {f}" for f in failed)]
+    if applied:
+        lines += ["", "Activation can't be confirmed yet (PRU-12); check Bitwig."]
+    return "\n".join(lines)
+
+
+def _require_name(arguments: Dict[str, Any]) -> str:
+    name = arguments.get("name")
+    if name is None:
+        raise ValueError("Missing required argument: name")
+    if not isinstance(name, str) or not name.strip():
+        raise ValueError("Invalid name: must be a non-empty string")
+    return name
+
+
+async def _apply_recipe(
+    controller: BitwigOSCController, arguments: Dict[str, Any]
+) -> str:
+    """Set up one instrument in the open project."""
+    name = _require_name(arguments)
+    slot = arguments.get("slot")
+    label = arguments.get("label")
+    if slot is not None and type(slot) is not int:
+        raise ValueError("Invalid slot: must be an integer")
+    if label is not None and (not isinstance(label, str) or not label.strip()):
+        raise ValueError("Invalid label: must be a non-empty string")
+
+    recipe = load_recipes().resolve(name, slot, label)
+    applied = await _apply_track(controller, recipe)
+    if recipe.arm:
+        await _arm_track(controller, applied)
+    return _recipe_report([applied], [], [])
+
+
+async def _disarm_all(controller: BitwigOSCController) -> List[str]:
+    """Fire Global Arm Off and check that it left nothing armed.
+
+    Returns:
+        What went wrong
+    """
+    await _settle(controller)
+    controller.client.run_action(_GLOBAL_ARM_OFF_SLOT)
+    await _settle(controller)
+    # Read the arm states afresh, so a stale "armed" can't confirm the arming below
+    await _refresh_fully(controller)
+    get = controller.server.get_message
+    armed = [
+        f'{i} "{get(f"/track/{i}/name")}"'
+        for i in range(1, get_settings().track_bank_size + 1)
+        if get(f"/track/{i}/exists") not in (0, False) and get(f"/track/{i}/recarm")
+    ]
+    if armed:
+        return [f"still armed after Global Arm Off: {', '.join(armed)}"]
+    return []
+
+
+async def _apply_session(
+    controller: BitwigOSCController, arguments: Dict[str, Any]
+) -> str:
+    """Set up every instrument of a session, then the arm states."""
+    name = _require_name(arguments)
+    new_project = arguments.get("new_project", False)
+    if not isinstance(new_project, bool):
+        raise ValueError("Invalid new_project: must be a boolean")
+
+    recipes = load_recipes().resolve_session(name)
+    _require_mapped_slot(_GLOBAL_ARM_OFF_SLOT, get_settings())
+
+    notes = []
+    if new_project:
+        # A failed report isn't fatal: the tracks are looked up afresh below
+        notes.append(await _new_project(controller))
+        await _settle(controller)
+
+    applied: List[_AppliedTrack] = []
+    failures = []
+    for recipe in recipes:
+        try:
+            applied.append(await _apply_track(controller, recipe))
+        except Exception as e:
+            logger.exception(f"Error applying recipe {recipe.name}: {e}")
+            failures.append(f'{recipe.name} (track "{recipe.track}"): {e}')
+
+    # With nothing set up, leave the arm states of the open project alone
+    if applied:
+        try:
+            failures += await _disarm_all(controller)
+        except Exception as e:
+            failures.append(f"Global Arm Off: {e}")
+        for track in applied:
+            if track.recipe.arm:
+                await _arm_track(controller, track)
+
+    return _recipe_report(applied, failures, notes)
+
+
 async def execute_tool(
     controller: BitwigOSCController, name: str, arguments: Dict[str, Any]
 ) -> List[TextContent]:
@@ -1755,6 +2125,14 @@ async def _execute_tool(
             except RecipeError as e:
                 text = f"Error: {e}"
             return [TextContent(type="text", text=f"Recipes file: {path}\n{text}")]
+
+        elif name == "apply_recipe":
+            text = await _apply_recipe(controller, arguments)
+            return [TextContent(type="text", text=text)]
+
+        elif name == "apply_session":
+            text = await _apply_session(controller, arguments)
+            return [TextContent(type="text", text=text)]
 
         elif name == "transport_play":
             controller.client.play()
