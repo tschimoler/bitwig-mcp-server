@@ -1661,6 +1661,26 @@ async def _set_track_active(
     )
 
 
+async def _wait_for_first_track(controller: BitwigOSCController) -> bool:
+    """Refresh and wait until track 1 has arrived and exists.
+
+    Bitwig can still be loading tracks after it reports a new project, and only
+    sends values that changed, so ask and then wait.
+    """
+    server = controller.server
+    since = time.monotonic()
+    controller.client.refresh()
+    arrived = await asyncio.to_thread(
+        server.wait_until,
+        lambda: server.received_since(f"/track/1/{_LAST_TRACK_FIELD}", since)
+        and bool(server.get_message("/track/1/exists")),
+        get_settings().refresh_timeout,
+    )
+    if arrived:
+        await asyncio.to_thread(time.sleep, _STRAGGLER_DELAY)
+    return arrived
+
+
 async def _new_project(controller: BitwigOSCController) -> str:
     """Open a project from the default template and turn its audio engine on."""
     settings = get_settings()
@@ -1671,30 +1691,47 @@ async def _new_project(controller: BitwigOSCController) -> str:
     if engine_slot:
         _require_mapped_slot(engine_slot, settings)
 
-    old = controller.server.get_message("/project/name")
+    server = controller.server
+    old = server.get_message("/project/name")
     if old is None:
         # Without the current name, any reply would look like a new project
         await _refresh_state(controller)
-        old = controller.server.get_message("/project/name")
+        old = server.get_message("/project/name")
+    # A late reply to an earlier /refresh would look like the new project's name
+    await _settle(controller)
 
-    since = time.monotonic()
-    controller.client.run_action(slot)
-    opened = await asyncio.to_thread(
-        controller.server.wait_for_value,
-        "/project/name",
-        lambda v: v is not None and v != old,
-        timeout=5.0,
-    )
-    if not opened:
-        return (
-            "New project action sent, but Bitwig didn't report a new project within "
-            f"5s. Check that DrivenByMoss Action {slot} is set to Bitwig's New project "
-            "action."
+    def reported() -> bool:
+        # The cached name can be stale, so the new one may not differ from it
+        name = server.get_message("/project/name")
+        return bool(name) and (
+            name != old or server.received_since("/project/name", since)
         )
 
+    timeout = settings.new_project_timeout
+    since = time.monotonic()
+    controller.client.run_action(slot)
+    if not await asyncio.to_thread(server.wait_until, reported, timeout):
+        return (
+            "New project action sent, but Bitwig didn't report a new project within "
+            f"{timeout:g}s. Check that DrivenByMoss Action {slot} is set to Bitwig's "
+            "New project action."
+        )
+    named_at = server.received_at.get("/project/name", since)
+
     # The name can arrive first, with the old project's engine state still cached
-    await asyncio.to_thread(controller.server.wait_for_quiet, since)
-    name = controller.server.get_message("/project/name")
+    await asyncio.to_thread(server.wait_for_quiet, since)
+    name = server.get_message("/project/name")
+    if not server.received_since("/project/engine", named_at):
+        # Bitwig only sends changes, so an unchanged engine state has to be asked for
+        refreshed = time.monotonic()
+        controller.client.refresh()
+        await asyncio.to_thread(
+            server.wait_for_address,
+            "/project/engine",
+            refreshed,
+            settings.refresh_timeout,
+        )
+        await _wait_for_quiet(controller, refreshed)
 
     engine_on = bool(controller.server.get_message("/project/engine"))
     if not engine_on:
@@ -1711,7 +1748,13 @@ async def _new_project(controller: BitwigOSCController) -> str:
         )
 
     engine = "on" if engine_on else "still off. Turn it on in Bitwig."
-    return f'New project "{name}" opened from the template. Audio engine: {engine}'
+    text = f'New project "{name}" opened from the template. Audio engine: {engine}'
+    if not await _wait_for_first_track(controller):
+        text += (
+            "\n\nNote: Bitwig hasn't reported the new project's tracks yet. "
+            "Call list_tracks again in a few seconds."
+        )
+    return text
 
 
 async def execute_tool(
