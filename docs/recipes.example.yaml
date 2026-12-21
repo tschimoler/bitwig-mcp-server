@@ -1,0 +1,51 @@
+# Instrument and session recipes for one machine.
+# Copy to ~/.config/bitwig-mcp/recipes.yaml (or set BITWIG_MCP_RECIPES_PATH).
+#
+# Routing, MIDI port and channel, devices and colours are not set here:
+# they live in the template tracks.
+version: 1
+
+defaults:
+  arm: true # arm the track after setup
+  volume_db: -6 # dB, as Bitwig shows it (up to +6); -inf for silent
+  sends: {} # FX track name -> dB, e.g. { H9: -12 }
+
+instruments:
+  grandmother:
+    track: "Grandmother" # template track name
+    kind: hardware # hardware | eurorack | audio | fx
+    notes: "micro lite port 2, ch 2; audio on Grandma (Ferro 1)"
+
+  labyrinth:
+    track: "Labyrinth"
+    kind: hardware
+
+  nuss:
+    track: "NUSS"
+    kind: hardware
+    sends: { H9: -18 } # replaces the default sends
+
+  dfam:
+    track: "DFAM"
+    kind: audio # CV-only synth: audio return only for now
+
+  euro:
+    track: "Euro {slot}" # one template track per slot
+    kind: eurorack
+    slot: [1, 2, 3, 4] # allowed values of {slot}
+    label: optional # e.g. "Euro 2 – Plaits" becomes the track name
+
+  mic:
+    track: "Mic"
+    kind: audio
+    arm: false
+
+sessions:
+  modular-jam:
+    - euro: { slot: 1 }
+    - euro: { slot: 2 }
+    - grandmother
+  moog-trio:
+    - grandmother
+    - labyrinth
+    - dfam
