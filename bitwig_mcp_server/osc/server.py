@@ -55,6 +55,9 @@ DEFAULT_RECEIVE_PORT = 9000  # Port we listen on
 POLL_INTERVAL = 0.02  # How often the wait methods re-check, in seconds
 RECENT_WINDOW = 0.5  # How far back recent_addresses looks, in seconds
 
+# Reports whether the track bank holds the effect tracks (1) or the others (0)
+TRACK_BANK_ADDRESS = "/track/toggleBank"
+
 # DrivenByMoss sends these without any state change worth waiting for: /update wraps
 # every bundle (VU-only ones too), and the position strings change during playback.
 _HEARTBEAT_ADDRESSES = frozenset({"/update", "/time/str", "/beat/str"})
@@ -96,6 +99,8 @@ class BitwigOSCServer:
         self.ip = ip
         self.port = port
         self.running = False
+        # Which track bank Bitwig last reported, None until it has
+        self.fx_bank_active: Optional[bool] = None
         self.received_messages: dict[str, Any] = {}
         # time.monotonic() at which each address last arrived
         self.received_at: dict[str, float] = {}
@@ -130,6 +135,13 @@ class BitwigOSCServer:
     def _default_handler(self, address: str, *args: Any) -> None:
         """Default handler for all OSC messages from Bitwig"""
         timestamp = datetime.now().strftime("%H:%M:%S.%f")[:-3]
+
+        # The effect bank reuses the /track/ addresses, so file it separately
+        if address == TRACK_BANK_ADDRESS:
+            if args:
+                self.fx_bank_active = bool(args[0])
+        elif self.fx_bank_active and address.startswith("/track/"):
+            address = "/fxtrack/" + address.removeprefix("/track/")
 
         # Store the received message for later retrieval
         if args and len(args) > 0:
@@ -345,6 +357,14 @@ class BitwigOSCServer:
         return self.wait_until(
             lambda: predicate(self.received_messages.get(address)), timeout
         )
+
+    def clear_prefix(self, prefix: str) -> None:
+        """Forget the stored messages under a prefix, keeping the bank flag"""
+        # list() first: handler threads may be adding addresses
+        for address in list(self.received_messages):
+            if address.startswith(prefix) and address != TRACK_BANK_ADDRESS:
+                self.received_messages.pop(address, None)
+                self.received_at.pop(address, None)
 
     def clear_messages(self) -> None:
         """Clear all stored messages"""

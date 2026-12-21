@@ -80,6 +80,13 @@ class BitwigOSCClient:
         """
         self.send("/refresh", 1)
 
+    def toggle_track_bank(self) -> None:
+        """Switch the track bank between the effect tracks and the others
+
+        The switch is global: every /track/ address follows it.
+        """
+        self.send("/track/toggleBank", None)
+
     # Actions and project
     def run_action(self, slot: int) -> None:
         """Fire one of the action slots configured in DrivenByMoss
