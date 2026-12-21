@@ -193,7 +193,7 @@ class BitwigOSCClient:
 
         Args:
             track_index: Track index (1-based)
-            volume: Volume value (0-127, where 127 is +6dB)
+            volume: Volume value (0-128, where 64 is 0dB)
 
         Raises:
             InvalidParameterError: If parameters are invalid
