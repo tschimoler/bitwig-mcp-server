@@ -152,3 +152,5 @@ requirements.txt
 docs/DrivenByMoss-Manual.pdf
 
 data
+# Calibration tables shipped with the package
+!bitwig_mcp_server/data/
