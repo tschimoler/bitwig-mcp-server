@@ -986,6 +986,7 @@ _STRAGGLER_DELAY = 0.05  # For messages still being handled on other threads
 
 # The least time between the first and second /refresh of a confirmation
 _FLAG_RETRY_DELAY = 1.0
+_VOLUME_PUSH_WAIT = 1.0  # A pushed volume change arrives well within this
 _ENGINE_RETRY_DELAY = 2.0  # The audio engine takes longer to start
 
 
@@ -1434,6 +1435,13 @@ async def _set_track_volume_db(
             return False
 
     controller.client.set_track_volume(track_index, value)
+    # Bitwig pushes volume changes by itself. Refreshing straight away would queue
+    # that update behind the refresh flood, so only refresh if it doesn't come.
+    await asyncio.to_thread(
+        controller.server.wait_until,
+        lambda: shows_expected(controller.server.get_message(address)),
+        _VOLUME_PUSH_WAIT,
+    )
     if await _confirm_value(
         controller,
         address,

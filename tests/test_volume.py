@@ -143,3 +143,23 @@ async def test_track_reads_show_db(tool):
     result = await execute_tool(controller, tool, {"track_index": 1})
 
     assert "Volume: 69 (-6.0 dB)" in result[0].text
+
+
+@pytest.mark.asyncio
+async def test_set_track_volume_db_does_not_refresh_when_bitwig_pushes(fake_table):
+    """A refresh would delay the pushed value, so none is sent if it arrives."""
+    messages = {"/track/1/volumeStr": "0.0 dB"}
+    controller = _controller_with_messages(messages)
+
+    def push_arrives(condition, timeout):
+        messages["/track/1/volumeStr"] = "-12.1 dB"
+        return condition()
+
+    controller.server.wait_until.side_effect = push_arrives
+
+    result = await execute_tool(
+        controller, "set_track_volume", {"track_index": 1, "volume_db": -12}
+    )
+
+    assert result[0].text == "Track 1 volume -12.1 dB (asked for -12.0)"
+    controller.client.refresh.assert_not_called()
