@@ -6,8 +6,13 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from bitwig_mcp_server.mcp.tools import execute_tool
-from bitwig_mcp_server.recipes import load_recipes
-from bitwig_mcp_server.utils.volume import db_to_value, load_volume_table
+from bitwig_mcp_server.recipes import RecipeError, load_recipes
+from bitwig_mcp_server.settings import Settings
+from bitwig_mcp_server.utils.volume import (
+    db_to_value,
+    load_volume_table,
+    send_db_to_value,
+)
 
 TRACKS = ["Grandmother", "NUSS", "Euro 1", "Euro 2", "Euro 3"]
 TOOLS = "bitwig_mcp_server.mcp.tools"
@@ -32,6 +37,7 @@ def _bitwig():
             }
         )
     state[f"/track/{len(TRACKS) + 1}/exists"] = 0
+    state["/project/engine"] = 1
 
     controller = MagicMock()
     server = controller.server
@@ -44,6 +50,9 @@ def _bitwig():
     server.recent_addresses.return_value = []
 
     client = controller.client
+    client.set_audio_engine.side_effect = lambda on: state.update(
+        {"/project/engine": int(on)}
+    )
     client.rename_track.side_effect = lambda i, n: state.update({f"/track/{i}/name": n})
     client.set_track_volume.side_effect = lambda i, v: state.update(
         {f"/track/{i}/volumeStr": _db_text(v)}
@@ -106,7 +115,7 @@ async def test_apply_recipe_finds_track_by_name_and_sets_it_up(activate):
     activate.assert_awaited_once_with(controller, {"track_index": 2}, active=True)
     controller.client.set_track_volume.assert_called_once_with(2, db_to_value(-6))
     controller.client.set_track_send_volume.assert_called_once_with(
-        2, 2, db_to_value(-18, send=True)
+        2, 2, send_db_to_value(-18)
     )
     # The level write enabled it, so no toggle that would switch it off again
     controller.client.set_track_send_enabled.assert_not_called()
@@ -123,9 +132,7 @@ async def test_apply_recipe_finds_track_by_name_and_sets_it_up(activate):
 @pytest.mark.parametrize("enabled, toggles", [(0, 1), (1, 0)])
 async def test_apply_recipe_send_already_at_its_level_ends_up_enabled(enabled, toggles):
     controller, state = _bitwig()
-    state["/track/2/send/2/volumeStr"] = _db_text(
-        db_to_value(-18, send=True), send=True
-    )
+    state["/track/2/send/2/volumeStr"] = _db_text(send_db_to_value(-18), send=True)
     state["/track/2/send/2/activated"] = enabled
 
     text = await _run(controller, "apply_recipe", name="nuss")
@@ -165,7 +172,7 @@ async def test_apply_recipe_reports_missing_send_and_still_arms():
 
     text = await _run(controller, "apply_recipe", name="nuss")
 
-    assert 'send H9: no send to "H9" (sends seen: "Chompi FX", "Reverb")' in text
+    assert 'send to H9: no send to "H9" (sends seen: "Chompi FX", "Reverb")' in text
     controller.client.set_track_send_volume.assert_not_called()
     assert state["/track/2/recarm"] == 1
 
@@ -299,3 +306,122 @@ async def test_apply_session_refuses_up_front_without_the_arm_off_slot():
 
     assert "Action slot 9 isn't listed as mapped" in text
     new_project.assert_not_awaited()
+
+
+async def _new_session(controller, ready_timeout=0.05):
+    """apply_session with a new project, and a short wait for it to be ready."""
+    with (
+        patch(f"{TOOLS}._new_project", new_callable=AsyncMock) as new_project,
+        patch(
+            f"{TOOLS}.get_settings",
+            return_value=Settings(
+                project_ready_timeout=ready_timeout, confirm_timeout=0.01
+            ),
+        ),
+    ):
+        new_project.return_value = "New project opened. Audio engine: still off."
+        return await _run(
+            controller, "apply_session", name="modular-jam", new_project=True
+        )
+
+
+@pytest.mark.asyncio
+async def test_new_project_waits_for_tracks_before_activating(activate):
+    controller, state = _bitwig()
+    names = {
+        k: state.pop(k) for k in list(state) if k.endswith("/name") and "send" not in k
+    }
+    refreshes = []
+
+    def refresh():
+        refreshes.append(activate.await_count)
+        if len(refreshes) == 4:  # the template's tracks arrive late
+            state.update(names)
+
+    controller.client.refresh.side_effect = refresh
+
+    text = await _new_session(controller, ready_timeout=5)
+
+    assert refreshes[:4] == [0, 0, 0, 0]
+    assert activate.await_count == 3
+    assert "Failed" not in text
+
+
+@pytest.mark.asyncio
+async def test_new_project_turns_the_engine_on_first(activate):
+    controller, state = _bitwig()
+    state["/project/engine"] = 0
+
+    text = await _new_session(controller)
+
+    controller.client.set_audio_engine.assert_called_once_with(True)
+    assert "The audio engine came on" in text
+    assert activate.await_count == 3
+
+
+@pytest.mark.asyncio
+async def test_new_project_with_the_engine_stuck_off_activates_nothing(activate):
+    controller, state = _bitwig()
+    state["/project/engine"] = 0
+    controller.client.set_audio_engine.side_effect = None
+
+    text = await _new_session(controller)
+
+    assert "the audio engine stayed off. Nothing was activated" in text
+    assert "New project opened" in text
+    activate.assert_not_awaited()
+    controller.client.run_action.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_new_project_goes_ahead_without_a_track_that_never_appears(activate):
+    controller, state = _bitwig()
+    state["/track/3/name"] = "Something else"
+
+    text = await _new_session(controller)
+
+    assert activate.await_count == 2
+    assert '- euro (track "Euro 1"): No track named "Euro 1"' in text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reported", [True, False])
+async def test_late_arm_report_is_reread_after_a_refresh(reported):
+    controller, state = _bitwig()
+    arm = controller.client.set_track_record_arm
+    arm.side_effect = None  # Bitwig says nothing while the confirmation waits
+
+    def wait_for_quiet(*args, **kwargs):
+        if arm.called and reported:  # the final refresh brings the report
+            state["/track/2/recarm"] = 1
+        return True
+
+    controller.server.wait_for_quiet.side_effect = wait_for_quiet
+
+    text = await _run(controller, "apply_recipe", name="nuss")
+
+    assert ("armed" in text.splitlines()[0]) == reported
+    assert ("didn't confirm the track is armed" in text) != reported
+
+
+@pytest.mark.parametrize("db, ok", [(0, True), ("-inf", True), (0.5, False)])
+def test_recipe_sends_stop_at_0_db(tmp_path, db, ok):
+    path = tmp_path / "recipes.yaml"
+    path.write_text(
+        "version: 1\ninstruments:\n  nuss:\n    track: NUSS\n    kind: hardware\n"
+        f"    sends: {{H9: {db}}}\n"
+    )
+
+    if ok:
+        load_recipes(path)
+    else:
+        with pytest.raises(
+            RecipeError, match=r"sends\.H9.*above the send maximum of 0 dB"
+        ):
+            load_recipes(path)
+
+
+def test_send_db_to_value_refuses_above_0_db():
+    with pytest.raises(ValueError, match=r"^\+3 dB is above the send maximum of 0 dB$"):
+        send_db_to_value(3)
+    assert send_db_to_value(0) == 127

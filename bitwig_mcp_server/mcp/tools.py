@@ -36,6 +36,7 @@ from bitwig_mcp_server.utils.volume import (
     format_db,
     load_volume_table,
     parse_volume_str,
+    send_db_to_value,
 )
 
 # Set up logging
@@ -55,6 +56,7 @@ _BANK_SWITCH_TIMEOUT = 10.0
 _BANK_QUIET = 1.0
 _BANK_QUIET_TIMEOUT = 15.0
 _ECHO_TIMEOUT = 2.0  # An idle Bitwig reports a change well within this
+_PROJECT_POLL = 1.0  # Between looks at a project that is still opening
 _FX_TOOLS = frozenset({"list_fx_tracks", "set_fx_track_volume", "toggle_fx_track_mute"})
 
 # DrivenByMoss action slots used to activate and deactivate tracks
@@ -1160,8 +1162,9 @@ async def _confirm_value(
     predicate: Callable[[Any], bool],
     refreshed_address: str,
     retry_delay: float,
+    timeout: Optional[float] = None,
 ) -> bool:
-    """Wait up to confirm_timeout for an address to satisfy a predicate.
+    """Wait up to `timeout` (default confirm_timeout) for an address to satisfy a predicate.
 
     Bitwig does not always push a change by itself, so ask with /refresh. Each
     refresh floods for seconds and delays the updates queued behind it, so send
@@ -1179,7 +1182,7 @@ async def _confirm_value(
     def matches() -> bool:
         return predicate(server.get_message(address))
 
-    deadline = time.monotonic() + get_settings().confirm_timeout
+    deadline = time.monotonic() + (timeout or get_settings().confirm_timeout)
 
     async def wait(condition: Callable[[], bool], until: float) -> None:
         timeout = max(0.0, min(until, deadline) - time.monotonic())
@@ -1203,7 +1206,11 @@ async def _confirm_value(
 
 
 async def _confirm_track_flag(
-    controller: BitwigOSCController, track_index: int, flag: str, expected: bool
+    controller: BitwigOSCController,
+    track_index: int,
+    flag: str,
+    expected: bool,
+    timeout: Optional[float] = None,
 ) -> bool:
     """Wait for Bitwig to report a track's on/off flag as the expected value."""
     return await _confirm_value(
@@ -1212,6 +1219,7 @@ async def _confirm_track_flag(
         lambda v: v is not None and bool(v) == expected,
         f"/track/{track_index}/{_LAST_TRACK_FIELD}",
         _FLAG_RETRY_DELAY,
+        timeout,
     )
 
 
@@ -1789,6 +1797,16 @@ async def _new_project(controller: BitwigOSCController) -> str:
     return f'New project "{name}" opened from the template. Audio engine: {engine}'
 
 
+def _track_names(controller: BitwigOSCController, last: int) -> Dict[int, str]:
+    """The cached names of the existing tracks up to `last`, by index."""
+    get = controller.server.get_message
+    return {
+        i: str(get(f"/track/{i}/name"))
+        for i in range(1, last + 1)
+        if get(f"/track/{i}/exists") not in (0, False) and get(f"/track/{i}/name")
+    }
+
+
 async def _find_track(controller: BitwigOSCController, track_name: str) -> int:
     """The index of the one track with exactly this name.
 
@@ -1796,12 +1814,7 @@ async def _find_track(controller: BitwigOSCController, track_name: str) -> int:
         ValueError: If there is no such track, or more than one
     """
     settled, last = await _refresh_tracks(controller)
-    get = controller.server.get_message
-    names = {
-        i: get(f"/track/{i}/name")
-        for i in range(1, last + 1)
-        if get(f"/track/{i}/exists") not in (0, False) and get(f"/track/{i}/name")
-    }
+    names = _track_names(controller, last)
     found = [i for i, name in names.items() if name == track_name]
     if len(found) == 1:
         return found[0]
@@ -1851,7 +1864,7 @@ async def _apply_send(
     """
     send = await _find_send(controller, track_index, fx_name)
     prefix = f"/track/{track_index}/send/{send}"
-    value = db_to_value(db, send=True)
+    value = send_db_to_value(db)
     expected = load_volume_table(send=True)[value]
 
     if not await _write_level(
@@ -1966,7 +1979,7 @@ async def _apply_track(
             applied.done.append(f"send {done}")
             applied.problems.extend(problems)
         except Exception as e:
-            applied.problems.append(f"send {fx_name}: {e}")
+            applied.problems.append(f"send to {fx_name}: {e}")
 
     return applied
 
@@ -1974,7 +1987,20 @@ async def _apply_track(
 async def _arm_track(controller: BitwigOSCController, applied: _AppliedTrack) -> None:
     try:
         controller.client.set_track_record_arm(applied.index, True)
-        if await _confirm_track_flag(controller, applied.index, "recarm", True):
+        armed = await _confirm_track_flag(
+            controller,
+            applied.index,
+            "recarm",
+            True,
+            get_settings().arm_confirm_timeout,
+        )
+        if not armed:
+            # Bitwig can report arm late, so look once more before calling it failed
+            await _refresh_fully(controller)
+            armed = bool(
+                controller.server.get_message(f"/track/{applied.index}/recarm")
+            )
+        if armed:
             applied.done.append("armed")
         else:
             applied.problems.append("Bitwig didn't confirm the track is armed")
@@ -2048,6 +2074,60 @@ async def _disarm_all(controller: BitwigOSCController) -> List[str]:
     return []
 
 
+async def _wait_for_project(
+    controller: BitwigOSCController, track_names: List[str]
+) -> None:
+    """Wait until a new project can take actions.
+
+    Bitwig drops actions while it is still opening a project, which leaves the
+    deactivated tracks showing. Ready means the audio engine is on, the tracks are
+    listed and Bitwig has gone quiet. At the timeout, some of the tracks are enough:
+    the missing ones then fail on their own.
+
+    Raises:
+        RuntimeError: If the engine stays off, or none of the tracks appear
+    """
+    wanted = set(track_names)
+    timeout = get_settings().project_ready_timeout
+    deadline = time.monotonic() + timeout
+    while True:
+        await _refresh_fully(controller)
+        engine_on = bool(controller.server.get_message("/project/engine"))
+        if not engine_on:
+            # A value, not an action, so it works with Bitwig in the background
+            controller.client.set_audio_engine(True)
+            engine_on = await _confirm_value(
+                controller,
+                "/project/engine",
+                bool,
+                "/project/engine",
+                _ENGINE_RETRY_DELAY,
+            )
+
+        missing = wanted
+        if engine_on:
+            _, last = await _refresh_tracks(controller)
+            missing = wanted - set(_track_names(controller, last).values())
+
+        expired = time.monotonic() >= deadline
+        if engine_on and (not missing or (expired and missing != wanted)):
+            break
+        if expired:
+            reason = (
+                "none of the session's tracks appeared"
+                if engine_on
+                else "the audio engine stayed off"
+            )
+            raise RuntimeError(
+                f"The new project wasn't ready after {timeout:g}s: {reason}. Nothing "
+                "was activated. Once it has opened, call apply_session without "
+                "new_project."
+            )
+        await asyncio.sleep(_PROJECT_POLL)
+
+    await _settle(controller)
+
+
 async def _apply_session(
     controller: BitwigOSCController, arguments: Dict[str, Any]
 ) -> str:
@@ -2064,7 +2144,12 @@ async def _apply_session(
     if new_project:
         # A failed report isn't fatal: the tracks are looked up afresh below
         notes.append(await _new_project(controller))
-        await _settle(controller)
+        try:
+            await _wait_for_project(controller, [recipe.track for recipe in recipes])
+        except RuntimeError as e:
+            raise RuntimeError(f"{e}\n{notes[0]}") from e
+        if "still off" in notes[0]:
+            notes.append("The audio engine came on while waiting for the project.")
 
     applied: List[_AppliedTrack] = []
     failures = []

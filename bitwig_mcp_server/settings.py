@@ -71,6 +71,20 @@ class Settings(BaseSettings):
         description="Seconds to wait for Bitwig to confirm a change",
     )
 
+    arm_confirm_timeout: float = Field(
+        default=10.0,
+        gt=0,
+        description="Seconds a recipe waits for Bitwig to confirm a track is armed",
+    )
+
+    project_ready_timeout: float = Field(
+        default=30.0,
+        gt=0,
+        description=(
+            "Seconds apply_session waits for a new project's audio engine and tracks"
+        ),
+    )
+
     # check_levels thresholds, on the 0-127 VU scale
     level_silent_threshold: int = Field(
         default=20,
