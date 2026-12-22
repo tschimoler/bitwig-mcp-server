@@ -181,21 +181,15 @@ class TestBitwigOSCClient(unittest.TestCase):
         with pytest.raises(InvalidParameterError):
             self.client.set_track_send_volume(1, 1, "not-a-number")
 
-        self.client.set_track_send_enabled(1, 2, True)
+        self.client.toggle_track_send_enabled(1, 2)
         self.client.client.send_message.assert_called_with(
             "/track/1/send/2/activated", 1
         )
-        self.client.set_track_send_enabled(1, 2, False)
-        self.client.client.send_message.assert_called_with(
-            "/track/1/send/2/activated", 0
-        )
 
         with pytest.raises(InvalidParameterError):
-            self.client.set_track_send_enabled(0, 1, True)  # Invalid track_index
+            self.client.toggle_track_send_enabled(0, 1)  # Invalid track_index
         with pytest.raises(InvalidParameterError):
-            self.client.set_track_send_enabled(1, 0, True)  # Invalid send_index
-        with pytest.raises(InvalidParameterError):
-            self.client.set_track_send_enabled(1, 1, "not-a-bool")
+            self.client.toggle_track_send_enabled(1, 0)  # Invalid send_index
 
     def test_track_record_arm_and_solo(self):
         """Test track record arm and solo methods"""
