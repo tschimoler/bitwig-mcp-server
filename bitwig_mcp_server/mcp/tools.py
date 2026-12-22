@@ -243,7 +243,7 @@ def get_bitwig_tools() -> List[Tool]:
                     },
                     "volume": {
                         "type": "number",
-                        "description": "Send volume (0-127; about 101 = 0 dB, 127 = +6 dB)",
+                        "description": "Send volume (0-127; 127 = 0 dB (maximum), about 101 = -6 dB)",
                     },
                 },
                 "required": ["track_index", "send_index", "volume"],

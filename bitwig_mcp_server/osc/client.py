@@ -232,7 +232,7 @@ class BitwigOSCClient:
         Args:
             track_index: Track index (1-based)
             send_index: Send index (1-based)
-            volume: Send volume value (0-127; about 101 = 0 dB, 127 = +6 dB)
+            volume: Send volume value (0-127; 127 = 0 dB (maximum), about 101 = -6 dB)
 
         Raises:
             InvalidParameterError: If parameters are invalid
