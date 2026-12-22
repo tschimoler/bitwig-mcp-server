@@ -23,6 +23,7 @@ import argparse
 import json
 import sys
 import time
+from collections.abc import Iterator
 from datetime import datetime
 from pathlib import Path
 
@@ -121,7 +122,7 @@ class Pedal:
         self._record("tx", message)
         self._out.send_message(message)
 
-    def receive(self, seconds: float):
+    def receive(self, seconds: float) -> Iterator[list[int]]:
         """Yield every message that arrives within the window."""
         deadline = time.monotonic() + seconds
         while time.monotonic() < deadline:
