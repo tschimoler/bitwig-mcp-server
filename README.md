@@ -77,8 +77,12 @@ The Bitwig MCP Server provides the following tools:
 
 ### Transport Controls
 
-- **play**: Toggle play/pause state or set it to a specific state
-- **stop**: Stop playback
+- **transport_play**: Start playback
+- **transport_stop**: Stop playback
+- **transport_record**: Enable record and start the transport
+
+All three report success only once Bitwig confirms it.
+
 - **set_tempo**: Set the tempo in beats per minute
 
 ### Track Controls

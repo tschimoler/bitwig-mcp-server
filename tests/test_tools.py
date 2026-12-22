@@ -4,13 +4,14 @@ Tests for the Bitwig MCP Server tools module.
 
 import threading
 import time
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, call, patch
 
 import pytest
 
 from bitwig_mcp_server.mcp.resources import _read_tracks_resource
 from bitwig_mcp_server.mcp.tools import execute_tool, get_bitwig_tools
 from bitwig_mcp_server.osc.server import BitwigOSCServer
+from bitwig_mcp_server.settings import Settings
 
 
 def test_get_bitwig_tools():
@@ -106,25 +107,6 @@ def test_get_bitwig_tools():
 
 
 @pytest.mark.asyncio
-async def test_execute_tool_transport_play():
-    """Test execute_tool with transport_play tool."""
-    # Create mock controller
-    controller = MagicMock()
-    controller.client = MagicMock()
-
-    # Execute the tool
-    result = await execute_tool(controller, "transport_play", {})
-
-    # Check that the expected client method was called
-    controller.client.play.assert_called_once()
-
-    # Check the result
-    assert len(result) == 1
-    assert result[0].type == "text"
-    assert "toggled" in result[0].text
-
-
-@pytest.mark.asyncio
 async def test_execute_tool_set_tempo():
     """Test execute_tool with set_tempo tool."""
     # Create mock controller
@@ -178,30 +160,6 @@ async def test_execute_tool_set_track_volume():
     assert len(result) == 1
     assert result[0].type == "text"
     assert "Track 1 volume set to 64" in result[0].text
-
-
-@pytest.mark.asyncio
-async def test_execute_tool_transport_stop():
-    """Test execute_tool with transport_stop tool."""
-    controller = MagicMock()
-    controller.client = MagicMock()
-
-    result = await execute_tool(controller, "transport_stop", {})
-
-    controller.client.stop.assert_called_once()
-    assert result[0].text == "Transport stopped"
-
-
-@pytest.mark.asyncio
-async def test_execute_tool_transport_record():
-    """Test execute_tool with transport_record tool."""
-    controller = MagicMock()
-    controller.client = MagicMock()
-
-    result = await execute_tool(controller, "transport_record", {})
-
-    controller.client.record.assert_called_once()
-    assert result[0].text == "Recording started"
 
 
 @pytest.mark.asyncio
@@ -2105,3 +2063,125 @@ async def test_deactivate_track_unconfirmed_disarm(monkeypatch):
 
     assert "disarmed, so it wasn't deactivated" in result[0].text
     assert [c for c in calls if isinstance(c, int)] == [17, 17]
+
+
+def _transport(playing, recording, obeys=("/play", "/record"), answers=True):
+    """A Bitwig transport: /record toggles, /play sets, addresses in `obeys` react."""
+    state = {"/play": int(playing), "/record": int(recording)}
+    controller = _controller_with_messages(state)
+    controller.server.received_since.side_effect = lambda *_: answers
+    controller.server.wait_until.side_effect = lambda condition, _: condition()
+
+    def record():
+        if "/record" in obeys:
+            state["/record"] = 1 - state["/record"]
+
+    def play(on):
+        if "/play" in obeys:
+            state["/play"] = int(on)
+
+    controller.client.record.side_effect = record
+    controller.client.play.side_effect = play
+    return controller
+
+
+async def _run_transport(controller, tool):
+    """Run a transport tool, returning its reply and what it sent but refreshes."""
+    with patch(
+        "bitwig_mcp_server.mcp.tools.get_settings",
+        return_value=Settings(refresh_timeout=0.01, confirm_timeout=0.01),
+    ):
+        result = await execute_tool(controller, tool, {})
+    sent = [c for c in controller.client.method_calls if c != call.refresh()]
+    return result[0].text, sent
+
+
+@pytest.mark.asyncio
+async def test_transport_record_enables_record_then_plays():
+    text, sent = await _run_transport(_transport(False, False), "transport_record")
+
+    assert sent == [call.record(), call.play(True)]
+    assert text == "Recording: record on, transport playing"
+
+
+@pytest.mark.asyncio
+async def test_transport_record_while_playing_only_enables_record():
+    text, sent = await _run_transport(_transport(True, False), "transport_record")
+
+    assert sent == [call.record()]
+    assert text == "Recording: record on, transport playing"
+
+
+@pytest.mark.asyncio
+async def test_transport_record_does_not_toggle_record_off():
+    text, sent = await _run_transport(_transport(False, True), "transport_record")
+
+    assert sent == [call.play(True)]
+    assert text == "Recording: record on, transport playing"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "obeys, expected",
+    [
+        (("/record",), "record on, Bitwig did not confirm the transport playing"),
+        (("/play",), "Bitwig did not confirm record on, transport playing"),
+    ],
+)
+async def test_transport_record_names_the_part_not_confirmed(obeys, expected):
+    controller = _transport(False, False, obeys=obeys)
+
+    text, _ = await _run_transport(controller, "transport_record")
+
+    assert text == f"Recording not confirmed: {expected}"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "tool", ["transport_play", "transport_stop", "transport_record"]
+)
+async def test_transport_sends_nothing_without_bitwigs_state(tool):
+    controller = _transport(True, True, answers=False)
+
+    text, sent = await _run_transport(controller, tool)
+
+    assert sent == []
+    assert "did not report the transport state" in text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "tool, playing, sent_calls, expected",
+    [
+        ("transport_play", False, [call.play(True)], "Transport playing"),
+        ("transport_play", True, [], "Transport is already playing"),
+        ("transport_stop", True, [call.play(False)], "Transport stopped"),
+        ("transport_stop", False, [], "Transport was not playing"),
+    ],
+)
+async def test_transport_play_and_stop(tool, playing, sent_calls, expected):
+    text, sent = await _run_transport(_transport(playing, False), tool)
+
+    assert sent == sent_calls
+    assert text == expected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "tool, playing", [("transport_play", False), ("transport_stop", True)]
+)
+async def test_transport_play_and_stop_unconfirmed(tool, playing):
+    controller = _transport(playing, False, obeys=())
+
+    text, _ = await _run_transport(controller, tool)
+
+    assert "did not confirm" in text
+
+
+@pytest.mark.asyncio
+async def test_transport_stop_says_record_is_still_on():
+    text, _ = await _run_transport(_transport(True, True), "transport_stop")
+
+    assert text == (
+        "Transport stopped. Record is still on, so playing again will record"
+    )

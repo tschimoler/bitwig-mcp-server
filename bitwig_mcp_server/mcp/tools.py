@@ -214,7 +214,7 @@ def get_bitwig_tools() -> List[Tool]:
         ),
         Tool(
             name="transport_play",
-            description="Toggle play/pause state of Bitwig",
+            description="Start playback in Bitwig and confirm that the transport is playing",
             inputSchema={
                 "type": "object",
                 "properties": {},
@@ -222,7 +222,7 @@ def get_bitwig_tools() -> List[Tool]:
         ),
         Tool(
             name="transport_stop",
-            description="Stop playback",
+            description="Stop playback and confirm that the transport stopped",
             inputSchema={
                 "type": "object",
                 "properties": {},
@@ -230,7 +230,10 @@ def get_bitwig_tools() -> List[Tool]:
         ),
         Tool(
             name="transport_record",
-            description="Start recording in the arranger",
+            description=(
+                "Start recording in the arranger: enables record and starts the "
+                "transport, then confirms both"
+            ),
             inputSchema={
                 "type": "object",
                 "properties": {},
@@ -1269,6 +1272,100 @@ async def _refresh_fully(controller: BitwigOSCController) -> bool:
         quiet=_BANK_QUIET,
         timeout=_BANK_QUIET_TIMEOUT,
     )
+
+
+async def _read_transport(
+    controller: BitwigOSCController,
+) -> Optional[tuple[bool, bool]]:
+    """Ask Bitwig whether it is playing and whether record is on.
+
+    Returns (playing, recording), or None if Bitwig did not report both. A cached
+    value is not enough: it decides what to send, and /record is a toggle.
+    """
+    server = controller.server
+    since = time.monotonic()
+    controller.client.refresh()
+    answered = await asyncio.to_thread(
+        server.wait_until,
+        lambda: server.received_since("/play", since)
+        and server.received_since("/record", since),
+        get_settings().refresh_timeout,
+    )
+    if not answered:
+        return None
+    return bool(server.get_message("/play")), bool(server.get_message("/record"))
+
+
+async def _confirm_transport(
+    controller: BitwigOSCController, address: str, expected: bool
+) -> bool:
+    """Wait for Bitwig to report /play or /record as the expected value."""
+    return await _confirm_value(
+        controller,
+        address,
+        lambda v: v is not None and bool(v) == expected,
+        address,
+        _FLAG_RETRY_DELAY,
+    )
+
+
+_NO_TRANSPORT_STATE = (
+    "Bitwig did not report the transport state, so nothing was sent. "
+    "Check that Bitwig is running with the DrivenByMoss OSC extension."
+)
+
+
+async def _transport_play(controller: BitwigOSCController) -> str:
+    state = await _read_transport(controller)
+    if state is None:
+        return _NO_TRANSPORT_STATE
+    playing, _ = state
+    if playing:
+        return "Transport is already playing"
+    controller.client.play(True)
+    if not await _confirm_transport(controller, "/play", True):
+        return "Play sent, but Bitwig did not confirm that the transport is playing"
+    return "Transport playing"
+
+
+async def _transport_stop(controller: BitwigOSCController) -> str:
+    state = await _read_transport(controller)
+    if state is None:
+        return _NO_TRANSPORT_STATE
+    playing, recording = state
+    if playing:
+        # Not /stop, which rewinds to the start if the transport is not playing
+        controller.client.play(False)
+        if not await _confirm_transport(controller, "/play", False):
+            return "Stop sent, but Bitwig did not confirm that the transport stopped"
+    text = "Transport stopped" if playing else "Transport was not playing"
+    if recording:
+        text += ". Record is still on, so playing again will record"
+    return text
+
+
+async def _transport_record(controller: BitwigOSCController) -> str:
+    state = await _read_transport(controller)
+    if state is None:
+        return _NO_TRANSPORT_STATE
+    playing, recording = state
+    # Record first, so that nothing plays before it is on
+    if not recording:
+        controller.client.record()
+    if not playing:
+        controller.client.play(True)
+
+    record_on = await _confirm_transport(controller, "/record", True)
+    is_playing = await _confirm_transport(controller, "/play", True)
+    if record_on and is_playing:
+        return "Recording: record on, transport playing"
+    record_text = "record on" if record_on else "Bitwig did not confirm record on"
+    play_text = (
+        "transport playing"
+        if is_playing
+        else "Bitwig did not confirm the transport playing"
+    )
+    return f"Recording not confirmed: {record_text}, {play_text}"
 
 
 async def _switch_bank(controller: BitwigOSCController, to_fx: bool) -> bool:
@@ -2384,16 +2481,16 @@ async def _execute_tool(
             return [TextContent(type="text", text=text)]
 
         elif name == "transport_play":
-            controller.client.play()
-            return [TextContent(type="text", text="Transport play/pause toggled")]
+            text = await _transport_play(controller)
+            return [TextContent(type="text", text=text)]
 
         elif name == "transport_stop":
-            controller.client.stop()
-            return [TextContent(type="text", text="Transport stopped")]
+            text = await _transport_stop(controller)
+            return [TextContent(type="text", text=text)]
 
         elif name == "transport_record":
-            controller.client.record()
-            return [TextContent(type="text", text="Recording started")]
+            text = await _transport_record(controller)
+            return [TextContent(type="text", text=text)]
 
         elif name == "transport_repeat":
             state = arguments.get("state")
