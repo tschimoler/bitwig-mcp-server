@@ -65,6 +65,8 @@ def test_get_bitwig_tools():
         "toggle_device_window",
         # Recipes
         "list_recipes",
+        "apply_recipe",
+        "apply_session",
     }
 
     # Check that we have browser-related tools

@@ -71,6 +71,29 @@ class Settings(BaseSettings):
         description="Seconds to wait for Bitwig to confirm a change",
     )
 
+    arm_confirm_timeout: float = Field(
+        default=10.0,
+        gt=0,
+        description="Seconds a recipe waits for Bitwig to confirm a track is armed",
+    )
+
+    project_ready_timeout: float = Field(
+        default=30.0,
+        gt=0,
+        description=(
+            "Seconds apply_session waits for a new project's audio engine and tracks"
+        ),
+    )
+
+    new_project_settle_delay: float = Field(
+        default=3.0,
+        ge=0,
+        description=(
+            "Seconds apply_session waits after a new project's audio engine is on, "
+            "before it activates anything"
+        ),
+    )
+
     new_project_timeout: float = Field(
         default=10.0,
         gt=0,

@@ -9,7 +9,7 @@ defaults:
   arm: true # arm the track after setup
   volume_db: -6 # dB, as Bitwig shows it (up to +6); -inf for silent
   pan: 0 # -100 (hard left) to +100 (hard right); 0 is centre
-  sends: {} # FX track name -> dB, e.g. { H9: -12 }
+  sends: {} # FX track name -> dB (up to 0), e.g. { H9: -12 }
 
 instruments:
   grandmother:

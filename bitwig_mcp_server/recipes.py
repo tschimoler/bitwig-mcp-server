@@ -16,6 +16,7 @@ from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, ValidationEr
 from bitwig_mcp_server.settings import get_settings
 
 MAX_VOLUME_DB = 6.0
+MAX_SEND_DB = 0.0
 MAX_PAN = 100.0
 _SLOT_PLACEHOLDER = "{slot}"
 
@@ -36,6 +37,17 @@ def _check_volume_db(value: Any) -> float:
 
 
 VolumeDb = Annotated[float, BeforeValidator(_check_volume_db)]
+
+
+def _check_send_db(value: Any) -> float:
+    """Accept what a volume accepts, up to the send maximum of 0 dB."""
+    db = _check_volume_db(value)
+    if db > MAX_SEND_DB:
+        raise ValueError(f"{db:+g} dB is above the send maximum of {MAX_SEND_DB:g} dB")
+    return db
+
+
+SendDb = Annotated[float, BeforeValidator(_check_send_db)]
 
 
 def _check_pan(value: Any) -> float:
@@ -62,7 +74,7 @@ class Defaults(_Model):
     arm: bool = False
     volume_db: Optional[VolumeDb] = None  # None leaves the track's volume alone
     pan: Optional[Pan] = None  # None means centre (0)
-    sends: Dict[str, VolumeDb] = Field(default_factory=dict)
+    sends: Dict[str, SendDb] = Field(default_factory=dict)
 
 
 class Instrument(_Model):
@@ -75,7 +87,7 @@ class Instrument(_Model):
     arm: Optional[bool] = None
     volume_db: Optional[VolumeDb] = None
     pan: Optional[Pan] = None
-    sends: Optional[Dict[str, VolumeDb]] = None
+    sends: Optional[Dict[str, SendDb]] = None
     notes: Optional[str] = None
 
 
