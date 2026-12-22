@@ -1057,6 +1057,7 @@ _STRAGGLER_DELAY = 0.05  # For messages still being handled on other threads
 # The least time between the first and second /refresh of a confirmation
 _FLAG_RETRY_DELAY = 1.0
 _VOLUME_PUSH_WAIT = 1.0  # A pushed volume change arrives well within this
+_ENGINE_RETRY_DELAY = 2.0  # The audio engine takes longer to start
 
 
 def _incomplete_note(controller: BitwigOSCController) -> str:
