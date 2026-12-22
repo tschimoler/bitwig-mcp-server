@@ -193,7 +193,7 @@ class BitwigOSCClient:
 
         Args:
             track_index: Track index (1-based)
-            volume: Volume value (0-128, where 64 is 0dB)
+            volume: Volume value (0-127; about 101 = 0 dB, 127 = +6 dB)
 
         Raises:
             InvalidParameterError: If parameters are invalid
@@ -209,7 +209,7 @@ class BitwigOSCClient:
                 "track_index", track_index, "must be at least 1 (1-based indexing)"
             )
 
-        MAX_VALUE = 128
+        MAX_VALUE = 127
         MIN_VALUE = 0
 
         if not isinstance(volume, (int, float)):
@@ -232,7 +232,7 @@ class BitwigOSCClient:
         Args:
             track_index: Track index (1-based)
             send_index: Send index (1-based)
-            volume: Send volume value (0-128, where 64 is unity gain)
+            volume: Send volume value (0-127; 127 = 0 dB (maximum), about 101 = -6 dB)
 
         Raises:
             InvalidParameterError: If parameters are invalid
@@ -256,7 +256,7 @@ class BitwigOSCClient:
                 "send_index", send_index, "must be at least 1 (1-based indexing)"
             )
 
-        MAX_VALUE = 128
+        MAX_VALUE = 127
         MIN_VALUE = 0
 
         if not isinstance(volume, (int, float)):
@@ -315,7 +315,7 @@ class BitwigOSCClient:
 
         Args:
             track_index: Track index (1-based)
-            pan: Pan value (0-128, where 64 is center)
+            pan: Pan value (0-127, where 64 is center)
 
         Raises:
             InvalidParameterError: If parameters are invalid
@@ -331,7 +331,7 @@ class BitwigOSCClient:
                 "track_index", track_index, "must be at least 1 (1-based indexing)"
             )
 
-        MAX_VALUE = 128
+        MAX_VALUE = 127
         MIN_VALUE = 0
 
         if not isinstance(pan, (int, float)):
@@ -672,7 +672,7 @@ class BitwigOSCClient:
 
         Args:
             param_index: Parameter index (1-based)
-            value: Parameter value (0-128)
+            value: Parameter value (0-127)
 
         Raises:
             InvalidParameterError: If parameters are invalid
@@ -691,7 +691,7 @@ class BitwigOSCClient:
         if param_index > 8:
             raise InvalidParameterError("param_index", param_index, "must be at most 8")
 
-        MAX_VALUE = 128
+        MAX_VALUE = 127
         MIN_VALUE = 0
 
         if not isinstance(value, (int, float)):

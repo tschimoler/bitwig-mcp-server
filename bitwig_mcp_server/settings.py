@@ -71,14 +71,14 @@ class Settings(BaseSettings):
         description="Seconds to wait for Bitwig to confirm a change",
     )
 
-    # check_levels thresholds, on the 0-128 VU scale
+    # check_levels thresholds, on the 0-127 VU scale
     level_silent_threshold: int = Field(
         default=20,
-        description="Peak VU at or below this is SILENT (0-128 scale, provisional)",
+        description="Peak VU at or below this is SILENT (0-127 scale, provisional)",
     )
     level_hot_threshold: int = Field(
         default=118,
-        description="Peak VU at or above this is HOT (0-128 scale, provisional)",
+        description="Peak VU at or above this is HOT (0-127 scale, provisional)",
     )
 
     # DrivenByMoss action slots

@@ -196,6 +196,19 @@ async def test_set_fx_track_volume():
 
 
 @pytest.mark.asyncio
+async def test_set_fx_track_volume_clamps_128_to_127():
+    controller = _fx_controller()
+    controller.client.set_track_volume.side_effect = lambda i, v: (
+        controller.values.update({f"/fxtrack/{i}/volume": v})
+    )
+
+    text = await _run(controller, "set_fx_track_volume", {"fx_index": 2, "volume": 128})
+
+    assert text == "FX track 2 volume set to 127"
+    controller.client.set_track_volume.assert_called_once_with(2, 127)
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "muted, expected", [(0, "FX track 1 muted"), (1, "FX track 1 unmuted")]
 )

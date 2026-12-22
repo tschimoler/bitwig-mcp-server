@@ -647,7 +647,17 @@ async def test_execute_tool_invalid_arguments():
             "must be a positive integer",
         ),
         ("set_track_volume", {"track_index": 1, "volume": 200}, "Invalid volume"),
+        (
+            "set_track_volume",
+            {"track_index": 1, "volume": 129},
+            "must be between 0 and 127",
+        ),
         ("set_device_parameter", {"param_index": 1, "value": -10}, "Invalid value"),
+        (
+            "set_device_parameter",
+            {"param_index": 1, "value": 129},
+            "must be between 0 and 127",
+        ),
     ]
 
     for tool_name, args, expected_error in test_cases:
@@ -658,6 +668,73 @@ async def test_execute_tool_invalid_arguments():
         assert result[0].type == "text"
         assert "Error" in result[0].text
         assert expected_error in result[0].text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "tool_name, arguments, method, sent, shown",
+    [
+        (
+            "set_track_volume",
+            {"track_index": 1, "volume": 128},
+            "set_track_volume",
+            (1, 127),
+            "Track 1 volume set to 127",
+        ),
+        (
+            "set_track_send_volume",
+            {"track_index": 1, "send_index": 2, "volume": 128},
+            "set_track_send_volume",
+            (1, 2, 127),
+            "Track 1 send 2 volume set to 127",
+        ),
+        (
+            "set_track_pan",
+            {"track_index": 1, "pan": 128},
+            "set_track_pan",
+            (1, 127),
+            "Track 1 pan set to 127",
+        ),
+        (
+            "set_device_parameter",
+            {"param_index": 1, "value": 128},
+            "set_device_parameter",
+            (1, 127),
+            "Device parameter 1 set to 127",
+        ),
+    ],
+)
+async def test_execute_tool_clamps_128_to_127(
+    tool_name, arguments, method, sent, shown
+):
+    """DrivenByMoss reads 128 as 127, so 128 is clamped and the reply says 127."""
+    controller = MagicMock()
+
+    result = await execute_tool(controller, tool_name, arguments)
+
+    getattr(controller.client, method).assert_called_once_with(*sent)
+    assert result[0].text == shown
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "tool_name, arguments",
+    [
+        ("set_track_volume", {"track_index": 1, "volume": 129}),
+        ("set_track_send_volume", {"track_index": 1, "send_index": 1, "volume": 129}),
+        ("set_track_pan", {"track_index": 1, "pan": 129}),
+        ("set_device_parameter", {"param_index": 1, "value": 129}),
+    ],
+)
+async def test_execute_tool_refuses_above_128(tool_name, arguments):
+    """Above 128 is refused, not clamped, and nothing is sent to Bitwig."""
+    controller = MagicMock()
+
+    result = await execute_tool(controller, tool_name, arguments)
+
+    assert result[0].text.startswith("Error:")
+    assert "must be between 0 and 127" in result[0].text
+    assert not controller.client.method_calls
 
 
 @pytest.mark.asyncio

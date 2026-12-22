@@ -83,13 +83,13 @@ The Bitwig MCP Server provides the following tools:
 
 ### Track Controls
 
-- **set_track_volume**: Set track volume in dB (`volume_db`, or `"-inf"` for silent) or as a raw fader value (`volume`, 0-127)
-- **set_track_pan**: Set track pan position (0-128)
+- **set_track_volume**: Set track volume in dB (`volume_db`, or `"-inf"` for silent) or as a raw fader value (`volume`, 0-127, about 101 = 0 dB, 127 = +6 dB); prefer `volume_db`
+- **set_track_pan**: Set track pan position (0-127)
 - **set_track_mute**: Mute, unmute, or toggle mute state for a track
-- **check_levels**: Report peak and average input levels (0-128 meter scale) on armed or
+- **check_levels**: Report peak and average input levels (0-127 meter scale) on armed or
   chosen tracks
 - **list_fx_tracks**: List the FX tracks with volume, pan, mute and VU
-- **set_fx_track_volume**: Set an FX track's volume (0-128)
+- **set_fx_track_volume**: Set an FX track's volume (0-127, about 101 = 0 dB, 127 = +6 dB)
 - **toggle_fx_track_mute**: Mute or unmute an FX track
 
 The FX tools temporarily switch DrivenByMoss's track bank and wait for Bitwig to
@@ -97,7 +97,7 @@ resend its state each way, so a call can take 15 seconds or more.
 
 ### Device Controls
 
-- **set_device_parameter**: Set a device parameter value (0-128)
+- **set_device_parameter**: Set a device parameter value (0-127)
 
 ### Project and Actions
 

@@ -171,7 +171,7 @@ class TestBitwigOSCClient(unittest.TestCase):
         )
         self.client.set_track_send_volume(1, 2, 200)
         self.client.client.send_message.assert_called_with(
-            "/track/1/send/2/volume", 128.0
+            "/track/1/send/2/volume", 127.0
         )
 
         with pytest.raises(InvalidParameterError):

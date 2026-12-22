@@ -204,7 +204,7 @@ def get_bitwig_tools() -> List[Tool]:
         ),
         Tool(
             name="set_track_volume",
-            description="Set the volume of a track, in dB (volume_db) or as a raw fader value (volume). Give exactly one. Requires Bitwig Settings → Controllers → Takeover Mode = Immediate; in pickup modes Bitwig ignores the value.",
+            description="Set the volume of a track. Prefer volume_db (dB, as Bitwig shows it); or give a raw fader value (volume, 0-127, where about 101 = 0 dB and 127 = +6 dB). Give exactly one. Requires Bitwig Settings → Controllers → Takeover Mode = Immediate; in pickup modes Bitwig ignores the value.",
             inputSchema={
                 "type": "object",
                 "properties": {
@@ -214,7 +214,7 @@ def get_bitwig_tools() -> List[Tool]:
                     },
                     "volume": {
                         "type": "number",
-                        "description": "Raw fader value (0-127, not linear in dB)",
+                        "description": "Raw fader value (0-127, not linear in dB; about 101 = 0 dB, 127 = +6 dB)",
                     },
                     "volume_db": {
                         "anyOf": [
@@ -243,7 +243,7 @@ def get_bitwig_tools() -> List[Tool]:
                     },
                     "volume": {
                         "type": "number",
-                        "description": "Send volume (0-128, where 64 is unity gain)",
+                        "description": "Send volume (0-127; 127 = 0 dB (maximum), about 101 = -6 dB)",
                     },
                 },
                 "required": ["track_index", "send_index", "volume"],
@@ -283,7 +283,7 @@ def get_bitwig_tools() -> List[Tool]:
                     },
                     "pan": {
                         "type": "number",
-                        "description": "Pan value (0-128, where 64 is center)",
+                        "description": "Pan value (0-127, where 64 is center)",
                     },
                 },
                 "required": ["track_index", "pan"],
@@ -370,7 +370,7 @@ def get_bitwig_tools() -> List[Tool]:
             name="check_levels",
             description=(
                 "Measure input levels before recording: peak and average VU per track, "
-                "with a status of OK, SILENT, HOT or NO DATA. Levels are on the 0-128 "
+                "with a status of OK, SILENT, HOT or NO DATA. Levels are on the 0-127 "
                 "meter scale (not dB) and are read before mute. This plays nothing "
                 "itself: the instruments must be making sound while it listens."
             ),
@@ -566,7 +566,7 @@ def get_bitwig_tools() -> List[Tool]:
                     },
                     "volume": {
                         "type": "number",
-                        "description": "Volume value (0-128, where 64 is 0dB)",
+                        "description": "Volume value (0-127; about 101 = 0 dB, 127 = +6 dB)",
                     },
                 },
                 "required": ["fx_index", "volume"],
@@ -734,7 +734,7 @@ def get_bitwig_tools() -> List[Tool]:
                     },
                     "value": {
                         "type": "number",
-                        "description": "Parameter value (0-128)",
+                        "description": "Parameter value (0-127)",
                     },
                 },
                 "required": ["param_index", "value"],
@@ -1386,8 +1386,7 @@ async def _execute_fx_tool(
         volume = arguments.get("volume")
         if volume is None:
             raise ValueError("Missing required argument: volume")
-        if not isinstance(volume, (int, float)) or volume < 0 or volume > 128:
-            raise ValueError("Invalid volume: must be between 0 and 128")
+        volume = _fader_value("volume", volume)
 
         async with fx_bank(controller):
             _require_fx_track(controller, fx_index)
@@ -1397,7 +1396,7 @@ async def _execute_fx_tool(
                 controller,
                 fx_index,
                 "volume",
-                lambda v: v is not None and abs(v - min(volume, 127)) < 1,
+                lambda v: v is not None and abs(v - volume) < 1,
             )
         done = f"FX track {fx_index} volume set to {volume}"
     else:
@@ -1420,6 +1419,17 @@ async def _execute_fx_tool(
         f"FX track {fx_index} {command} sent, but Bitwig did not confirm it. "
         "Check with list_fx_tracks."
     )
+
+
+def _fader_value(name: str, value: Any) -> float:
+    """Check a 0-127 OSC value and return the value to send.
+
+    DrivenByMoss reads 128 as 127, so 128 is clamped to 127 rather than refused,
+    to keep existing callers working. Anything above 128 or below 0 is refused.
+    """
+    if not isinstance(value, (int, float)) or value < 0 or value > 128:
+        raise ValueError(f"Invalid {name}: must be between 0 and 127")
+    return min(value, 127)
 
 
 async def _set_track_volume_db(
@@ -1800,8 +1810,7 @@ async def _execute_tool(
                 text = await _set_track_volume_db(controller, track_index, volume_db)
                 return [TextContent(type="text", text=text)]
 
-            if not isinstance(volume, (int, float)) or volume < 0 or volume > 128:
-                raise ValueError("Invalid volume: must be between 0 and 128")
+            volume = _fader_value("volume", volume)
 
             controller.client.set_track_volume(track_index, volume)
             return [
@@ -1826,8 +1835,7 @@ async def _execute_tool(
             if not isinstance(send_index, int) or send_index < 1:
                 raise ValueError("Invalid send_index: must be a positive integer")
 
-            if not isinstance(volume, (int, float)) or volume < 0 or volume > 128:
-                raise ValueError("Invalid volume: must be between 0 and 128")
+            volume = _fader_value("volume", volume)
 
             controller.client.set_track_send_volume(track_index, send_index, volume)
             return [
@@ -1874,8 +1882,7 @@ async def _execute_tool(
             if not isinstance(track_index, int) or track_index < 1:
                 raise ValueError("Invalid track_index: must be a positive integer")
 
-            if not isinstance(pan, (int, float)) or pan < 0 or pan > 128:
-                raise ValueError("Invalid pan: must be between 0 and 128")
+            pan = _fader_value("pan", pan)
 
             controller.client.set_track_pan(track_index, pan)
             return [
@@ -2223,8 +2230,7 @@ async def _execute_tool(
             if not isinstance(param_index, int) or param_index < 1:
                 raise ValueError("Invalid param_index: must be a positive integer")
 
-            if not isinstance(value, (int, float)) or value < 0 or value > 128:
-                raise ValueError("Invalid value: must be between 0 and 128")
+            value = _fader_value("value", value)
 
             controller.client.set_device_parameter(param_index, value)
             return [
