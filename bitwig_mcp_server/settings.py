@@ -71,6 +71,15 @@ class Settings(BaseSettings):
         description="Seconds to wait for Bitwig to confirm a change",
     )
 
+    new_project_timeout: float = Field(
+        default=10.0,
+        gt=0,
+        description=(
+            "Seconds new_project waits for Bitwig to report the new project, and "
+            "then its audio engine"
+        ),
+    )
+
     # check_levels thresholds, on the 0-127 VU scale
     level_silent_threshold: int = Field(
         default=20,

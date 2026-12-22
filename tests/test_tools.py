@@ -1542,37 +1542,75 @@ async def test_check_levels_no_armed_tracks():
     sleep.assert_not_awaited()
 
 
-def _new_project_controller(opened, engine_on=True):
-    """A controller whose project name changes (or not) when waited on."""
-    values = {"/project/name": "Old", "/project/engine": 1}
-    controller = _controller_with_messages(values)
+def _new_project_controller(
+    cached_name="Old", opens=True, engine_on=True, same_name=False, engine_delay=0.0
+):
+    """A mock controller backed by a real, unstarted server and a fake Bitwig.
 
-    def wait_for_value(address, predicate, **kwargs):
-        if address == "/project/name" and opened:
-            values.update({"/project/name": "New 4", "/project/engine": 0})
-        return predicate(values.get(address))
+    Like Bitwig, the fake sends values when they change, and all of them on /refresh.
+    `cached_name=None` means no project was open and nothing is cached.
+
+    Args:
+        opens: Whether the New project action does anything
+        engine_on: Whether activating the engine works
+        same_name: The new project has the same name as the cached one
+        engine_delay: Seconds by which the new engine state trails the name
+    """
+    server = BitwigOSCServer()
+    bitwig = {}
+    if cached_name is not None:
+        bitwig = {"/project/name": cached_name, "/project/engine": 1}
+    for address, value in bitwig.items():
+        server._default_handler(address, value)
+    server.last_state_change = 0.0
+
+    def send(address, value):
+        bitwig[address] = value
+        server._default_handler(address, value)
+
+    def run_action(slot):
+        if slot == 1 and opens:
+            send("/project/name", cached_name if same_name else "New 4")
+            if engine_delay:
+                threading.Timer(engine_delay, send, ("/project/engine", 0)).start()
+            else:
+                send("/project/engine", 0)
+            bitwig["/track/1/exists"] = 1
+            bitwig["/track/1/recordQuantization"] = "OFF"
+        elif slot == 2 and engine_on:
+            send("/project/engine", 1)
 
     def refresh():
-        if engine_on:
-            values["/project/engine"] = 1
+        for address, value in list(bitwig.items()):
+            send(address, value)
 
-    controller.server.wait_for_value.side_effect = wait_for_value
+    controller = MagicMock()
+    controller.server = server
+    controller.client.run_action.side_effect = run_action
     controller.client.refresh.side_effect = refresh
+    controller.client.set_audio_engine.side_effect = lambda _: run_action(2)
     return controller
+
+
+@pytest.fixture
+def short_timeouts(monkeypatch):
+    for name in ("NEW_PROJECT", "REFRESH", "CONFIRM"):
+        monkeypatch.setenv(f"BITWIG_MCP_{name}_TIMEOUT", "0.5")
+
+
+_OPENED = 'New project "New 4" opened from the template. Audio engine: on'
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("engine_slot", [2, 0])
-async def test_new_project(monkeypatch, engine_slot):
+async def test_new_project(monkeypatch, short_timeouts, engine_slot):
     """new_project opens the template and turns the engine on."""
     monkeypatch.setenv("BITWIG_MCP_ACTIVATE_ENGINE_ACTION_SLOT", str(engine_slot))
-    controller = _new_project_controller(opened=True)
+    controller = _new_project_controller()
 
     result = await execute_tool(controller, "new_project", {})
 
-    assert result[0].text == (
-        'New project "New 4" opened from the template. Audio engine: on'
-    )
+    assert result[0].text == _OPENED
     slots = [c.args[0] for c in controller.client.run_action.call_args_list]
     if engine_slot:
         assert slots == [1, engine_slot]
@@ -1580,46 +1618,134 @@ async def test_new_project(monkeypatch, engine_slot):
     else:
         assert slots == [1]
         controller.client.set_audio_engine.assert_called_once_with(True)
-    controller.client.refresh.assert_called_once()
+    assert controller.server.get_message("/track/1/exists") == 1
 
 
 @pytest.mark.asyncio
-async def test_new_project_engine_already_on():
-    """An engine that is already on is left alone."""
-    values = {"/project/name": "Old", "/project/engine": 1}
-    controller = _controller_with_messages(values)
-
-    def wait_for_value(address, predicate, **kwargs):
-        values["/project/name"] = "New 4"
-        return predicate(values[address])
-
-    controller.server.wait_for_value.side_effect = wait_for_value
+async def test_new_project_no_cached_name(short_timeouts):
+    """With no project open there is no name to compare the new one with."""
+    controller = _new_project_controller(cached_name=None)
 
     result = await execute_tool(controller, "new_project", {})
 
-    assert result[0].text.endswith("Audio engine: on")
+    assert result[0].text == _OPENED
+
+
+@pytest.mark.asyncio
+async def test_new_project_same_name_as_cached(short_timeouts):
+    """A name that arrives after the action counts, even if it matches a stale one."""
+    controller = _new_project_controller(cached_name="New 4", same_name=True)
+
+    result = await execute_tool(controller, "new_project", {})
+
+    assert result[0].text == _OPENED
+
+
+@pytest.mark.asyncio
+async def test_new_project_engine_arrives_late(short_timeouts):
+    """The old project's engine state is not mistaken for the new project's."""
+    controller = _new_project_controller(engine_delay=0.3)
+
+    result = await execute_tool(controller, "new_project", {})
+
+    assert result[0].text == _OPENED
+    slots = [c.args[0] for c in controller.client.run_action.call_args_list]
+    assert slots == [1, 2]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("pushed", [True, False])
+async def test_new_project_engine_slow_to_start(monkeypatch, short_timeouts, pushed):
+    """Engine 1 (old project), then 0, then 1 some time after the action is "on".
+
+    When Bitwig doesn't push the 1, the final refresh finds it.
+    """
+    monkeypatch.setenv("BITWIG_MCP_NEW_PROJECT_TIMEOUT", "1.0")
+    # Longer than the confirm timeout, so only new_project_timeout can cover it
+    monkeypatch.setenv("BITWIG_MCP_CONFIRM_TIMEOUT", "0.1")
+    controller = _new_project_controller()
+    server = controller.server
+    open_project = controller.client.run_action.side_effect
+    engine = {}
+
+    def run_action(slot):
+        if slot == 1:
+            open_project(slot)
+            engine["value"] = 0
+        else:
+            threading.Timer(0.3, start_engine).start()
+
+    def start_engine():
+        engine["value"] = 1
+        if pushed:
+            server._default_handler("/project/engine", 1)
+
+    def refresh():
+        server._default_handler("/project/engine", engine["value"])
+        server._default_handler("/track/1/exists", 1)
+        server._default_handler("/track/1/recordQuantization", "OFF")
+
+    controller.client.run_action.side_effect = run_action
+    controller.client.refresh.side_effect = refresh
+
+    result = await execute_tool(controller, "new_project", {})
+
+    assert result[0].text == _OPENED
+
+
+@pytest.mark.asyncio
+async def test_new_project_engine_already_on(short_timeouts):
+    """An unchanged engine state is asked for again, and left alone."""
+    controller = _new_project_controller()
+
+    def run_action(slot):
+        controller.server._default_handler("/project/name", "New 4")
+
+    controller.client.run_action.side_effect = run_action
+
+    result = await execute_tool(controller, "new_project", {})
+
+    assert result[0].text.startswith(_OPENED)
     controller.client.run_action.assert_called_once_with(1)
     controller.client.set_audio_engine.assert_not_called()
 
 
 @pytest.mark.asyncio
-async def test_new_project_timeout():
+async def test_new_project_tracks_not_loaded(short_timeouts):
+    """new_project says so when track 1 does not arrive."""
+    controller = _new_project_controller()
+
+    def run_action(slot):
+        controller.server._default_handler("/project/name", "New 4")
+        controller.server._default_handler("/project/engine", 1)
+
+    controller.client.run_action.side_effect = run_action
+    controller.client.refresh.side_effect = None
+
+    result = await execute_tool(controller, "new_project", {})
+
+    assert result[0].text.startswith(_OPENED)
+    assert "Call list_tracks again" in result[0].text
+
+
+@pytest.mark.asyncio
+async def test_new_project_timeout(short_timeouts):
     """No new project name means the action did not open one."""
-    controller = _new_project_controller(opened=False)
+    controller = _new_project_controller(opens=False)
 
     result = await execute_tool(controller, "new_project", {})
 
     assert result[0].text == (
-        "New project action sent, but Bitwig didn't report a new project within 5s. "
+        "New project action sent, but Bitwig didn't report a new project within 0.5s. "
         "Check that DrivenByMoss Action 1 is set to Bitwig's New project action."
     )
     controller.client.run_action.assert_called_once_with(1)
 
 
 @pytest.mark.asyncio
-async def test_new_project_engine_still_off():
+async def test_new_project_engine_still_off(short_timeouts):
     """new_project says so when the engine does not come on."""
-    controller = _new_project_controller(opened=True, engine_on=False)
+    controller = _new_project_controller(engine_on=False)
 
     result = await execute_tool(controller, "new_project", {})
 
@@ -1633,7 +1759,7 @@ async def test_new_project_engine_still_off():
 async def test_new_project_refuses_unmapped_engine_slot(monkeypatch):
     """Nothing is opened if the engine action slot would run Undo."""
     monkeypatch.setenv("BITWIG_MCP_MAPPED_ACTION_SLOTS", "[1]")
-    controller = _new_project_controller(opened=True)
+    controller = _new_project_controller()
 
     result = await execute_tool(controller, "new_project", {})
 
