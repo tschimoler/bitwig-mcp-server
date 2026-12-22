@@ -98,11 +98,12 @@ def test_pan_defaults_merge(tmp_path):
     assert recipes.resolve("mic").pan == 0.0
 
 
-def test_without_defaults_pan_is_centre(tmp_path):
+def test_without_defaults_pan_is_left_alone(tmp_path):
     data = _data()
     del data["defaults"]
     recipes = load_recipes(_write(tmp_path, data))
-    assert recipes.resolve("dfam").pan == 0.0
+    assert recipes.resolve("dfam").pan is None
+    assert recipes.resolve("mic").pan is None
 
 
 @pytest.mark.parametrize("value", [-100, -100.0, -0.5, 0, 42.5, 100, 100.0])
