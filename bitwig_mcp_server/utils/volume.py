@@ -1,7 +1,8 @@
-"""Convert between dB and the OSC fader value.
+"""Convert between dB and the OSC value of a track fader or a send.
 
-The fader curve is Bitwig's own, so it is not computed: scripts/calibrate_volume.py
-records the text Bitwig shows for every value and saves it as a table.
+The curves are Bitwig's own, so they are not computed: scripts/calibrate_volume.py
+records the text Bitwig shows for every value and saves it as a table. Sends have
+their own table, because their curve is not the track fader's (it ends at 0 dB).
 """
 
 import json
@@ -32,14 +33,18 @@ def format_db(db: float) -> str:
     return "-inf" if db == -math.inf else f"{db:.1f}"
 
 
+def table_path(resolution: int, send: bool) -> Path:
+    return DATA_DIR / f"{'send' if send else 'volume'}_db_{resolution}.json"
+
+
 @lru_cache
-def load_volume_table(resolution: int = 128) -> tuple[float, ...]:
-    """The dB at each fader value, 0 to `resolution` - 1.
+def load_volume_table(resolution: int = 128, send: bool = False) -> tuple[float, ...]:
+    """The dB at each fader (or send) value, 0 to `resolution` - 1.
 
     Raises:
         ValueError: If there is no calibration for this resolution
     """
-    path = DATA_DIR / f"volume_db_{resolution}.json"
+    path = table_path(resolution, send)
     if not path.exists():
         raise ValueError(
             f"No dB calibration for resolution {resolution} ({path.name} is missing). "
@@ -49,8 +54,8 @@ def load_volume_table(resolution: int = 128) -> tuple[float, ...]:
     return tuple(parse_volume_str(text) for text in strings)
 
 
-def db_to_value(db: float, resolution: int = 128) -> int:
-    """The fader value whose dB is nearest to the one asked for.
+def db_to_value(db: float, resolution: int = 128, send: bool = False) -> int:
+    """The fader (or send) value whose dB is nearest to the one asked for.
 
     -inf gives 0. A finite dB never gives a silent value, however low it is.
 
@@ -59,10 +64,11 @@ def db_to_value(db: float, resolution: int = 128) -> int:
     """
     if math.isnan(db):
         raise ValueError("Invalid volume_db: not a number")
-    table = load_volume_table(resolution)
+    table = load_volume_table(resolution, send)
     if db > max(table):
         raise ValueError(
-            f"Invalid volume_db: {db:g} dB is above the fader's maximum of "
+            f"Invalid volume_db: {db:g} dB is above the "
+            f"{'send' if send else 'fader'}'s maximum of "
             f"{format_db(max(table))} dB"
         )
     if db == -math.inf:

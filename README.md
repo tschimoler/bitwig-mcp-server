@@ -140,8 +140,9 @@ mkdir -p ~/.config/bitwig-mcp
 cp -n docs/recipes.example.yaml ~/.config/bitwig-mcp/recipes.yaml
 ```
 
-Set `BITWIG_MCP_RECIPES_PATH` to use a different file. Volumes and sends are in dB (up
-to +6, or `-inf`). Pan runs from -100 (hard left) to +100 (hard right), with 0 as centre.
+Set `BITWIG_MCP_RECIPES_PATH` to use a different file. Volumes and sends are in dB
+(volumes up to +6, sends up to 0, or `-inf`). Pan runs from -100 (hard left) to +100
+(hard right), with 0 as centre.
 
 - **apply_recipe** (`name`, `slot?`, `label?`): Activate the instrument's template track
   (found by name), then set its label, volume, sends and arm

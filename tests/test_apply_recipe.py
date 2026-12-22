@@ -14,8 +14,8 @@ TOOLS = "bitwig_mcp_server.mcp.tools"
 EXAMPLE = Path(__file__).parent.parent / "docs" / "recipes.example.yaml"
 
 
-def _db_text(value):
-    return f"{load_volume_table()[value]} dB".replace("inf", "Inf")
+def _db_text(value, send=False):
+    return f"{load_volume_table(send=send)[value]} dB".replace("inf", "Inf")
 
 
 def _bitwig():
@@ -48,12 +48,21 @@ def _bitwig():
     client.set_track_volume.side_effect = lambda i, v: state.update(
         {f"/track/{i}/volumeStr": _db_text(v)}
     )
-    client.set_track_send_enabled.side_effect = lambda i, m, on: state.update(
-        {f"/track/{i}/send/{m}/activated": int(on)}
-    )
-    client.set_track_send_volume.side_effect = lambda i, m, v: state.update(
-        {f"/track/{i}/send/{m}/volumeStr": _db_text(v)}
-    )
+
+    # As DrivenByMoss does it: "enabled" toggles, and a new level enables the send
+    def toggle_send(i, m, on):
+        key = f"/track/{i}/send/{m}/activated"
+        if on:
+            state[key] = int(not state.get(key))
+
+    def set_send(i, m, v):
+        prefix = f"/track/{i}/send/{m}"
+        if state.get(f"{prefix}/volumeStr", "-Inf dB") != _db_text(v, send=True):
+            state[f"{prefix}/activated"] = 1
+        state[f"{prefix}/volumeStr"] = _db_text(v, send=True)
+
+    client.set_track_send_enabled.side_effect = toggle_send
+    client.set_track_send_volume.side_effect = set_send
     client.set_track_record_arm.side_effect = lambda i, on: state.update(
         {f"/track/{i}/recarm": int(on)}
     )
@@ -96,16 +105,34 @@ async def test_apply_recipe_finds_track_by_name_and_sets_it_up(activate):
 
     activate.assert_awaited_once_with(controller, {"track_index": 2}, active=True)
     controller.client.set_track_volume.assert_called_once_with(2, db_to_value(-6))
-    controller.client.set_track_send_enabled.assert_called_once_with(2, 2, True)
     controller.client.set_track_send_volume.assert_called_once_with(
-        2, 2, db_to_value(-18)
+        2, 2, db_to_value(-18, send=True)
     )
+    # The level write enabled it, so no toggle that would switch it off again
+    controller.client.set_track_send_enabled.assert_not_called()
+    assert state["/track/2/send/2/activated"] == 1
     assert state["/track/2/recarm"] == 1
     assert '2 "NUSS": activate sent, volume -6.' in text
-    assert "send H9 -17.8 dB" in text
+    assert "send H9 -17.9 dB" in text
     assert "armed" in text
     assert "Failed" not in text
     controller.client.run_action.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("enabled, toggles", [(0, 1), (1, 0)])
+async def test_apply_recipe_send_already_at_its_level_ends_up_enabled(enabled, toggles):
+    controller, state = _bitwig()
+    state["/track/2/send/2/volumeStr"] = _db_text(
+        db_to_value(-18, send=True), send=True
+    )
+    state["/track/2/send/2/activated"] = enabled
+
+    text = await _run(controller, "apply_recipe", name="nuss")
+
+    assert state["/track/2/send/2/activated"] == 1
+    assert controller.client.set_track_send_enabled.call_count == toggles
+    assert "Failed" not in text
 
 
 @pytest.mark.asyncio

@@ -1851,19 +1851,8 @@ async def _apply_send(
     """
     send = await _find_send(controller, track_index, fx_name)
     prefix = f"/track/{track_index}/send/{send}"
-    value = db_to_value(db)
-    expected = load_volume_table()[value]
-    problems = []
-
-    controller.client.set_track_send_enabled(track_index, send, True)
-    if not await _confirm_value(
-        controller,
-        f"{prefix}/activated",
-        bool,
-        f"/track/{track_index}/{_LAST_TRACK_FIELD}",
-        _FLAG_RETRY_DELAY,
-    ):
-        problems.append(f"Bitwig didn't confirm the {fx_name} send is enabled")
+    value = db_to_value(db, send=True)
+    expected = load_volume_table(send=True)[value]
 
     if not await _write_level(
         controller,
@@ -1873,12 +1862,27 @@ async def _apply_send(
         track_index,
     ):
         reported = controller.server.get_message(f"{prefix}/volumeStr")
-        problems.append(
+        problem = (
             f"{fx_name} send level not confirmed: asked for {format_db(db)} dB, "
             f"Bitwig last reported {reported}"
         )
-        return f"{fx_name} level unconfirmed", problems
-    return f"{fx_name} {format_db(expected)} dB", problems
+        return f"{fx_name} level unconfirmed", [problem]
+
+    # Enabling is a toggle in DrivenByMoss, and changing the level of a disabled
+    # send already enables it, so only toggle if a fresh read shows it still off
+    await _refresh_fully(controller)
+    if not controller.server.get_message(f"{prefix}/activated"):
+        controller.client.set_track_send_enabled(track_index, send, True)
+        if not await _confirm_value(
+            controller,
+            f"{prefix}/activated",
+            bool,
+            f"/track/{track_index}/{_LAST_TRACK_FIELD}",
+            _FLAG_RETRY_DELAY,
+        ):
+            problem = f"Bitwig didn't confirm the {fx_name} send is enabled"
+            return f"{fx_name} {format_db(expected)} dB", [problem]
+    return f"{fx_name} {format_db(expected)} dB", []
 
 
 class _AppliedTrack:
