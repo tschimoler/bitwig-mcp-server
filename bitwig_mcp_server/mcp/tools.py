@@ -996,7 +996,6 @@ _STRAGGLER_DELAY = 0.05  # For messages still being handled on other threads
 # The least time between the first and second /refresh of a confirmation
 _FLAG_RETRY_DELAY = 1.0
 _VOLUME_PUSH_WAIT = 1.0  # A pushed volume change arrives well within this
-_ENGINE_RETRY_DELAY = 2.0  # The audio engine takes longer to start
 
 
 def _incomplete_note(controller: BitwigOSCController) -> str:
@@ -1733,19 +1732,31 @@ async def _new_project(controller: BitwigOSCController) -> str:
         )
         await _wait_for_quiet(controller, refreshed)
 
-    engine_on = bool(controller.server.get_message("/project/engine"))
+    engine_on = bool(server.get_message("/project/engine"))
     if not engine_on:
+        sent = time.monotonic()
         if engine_slot:
             controller.client.run_action(engine_slot)
         else:
             controller.client.set_audio_engine(True)
-        engine_on = await _confirm_value(
-            controller,
-            "/project/engine",
-            bool,
-            "/project/engine",
-            _ENGINE_RETRY_DELAY,
+        # Only a value newer than the action says whether it worked
+        engine_on = await asyncio.to_thread(
+            server.wait_until,
+            lambda: server.received_since("/project/engine", sent)
+            and bool(server.get_message("/project/engine")),
+            timeout,
         )
+        if not engine_on:
+            # Bitwig does not always push a change by itself
+            refreshed = time.monotonic()
+            controller.client.refresh()
+            await asyncio.to_thread(
+                server.wait_for_address,
+                "/project/engine",
+                refreshed,
+                settings.refresh_timeout,
+            )
+            engine_on = bool(server.get_message("/project/engine"))
 
     engine = "on" if engine_on else "still off. Turn it on in Bitwig."
     text = f'New project "{name}" opened from the template. Audio engine: {engine}'

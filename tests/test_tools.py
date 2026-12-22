@@ -1654,6 +1654,46 @@ async def test_new_project_engine_arrives_late(short_timeouts):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("pushed", [True, False])
+async def test_new_project_engine_slow_to_start(monkeypatch, short_timeouts, pushed):
+    """Engine 1 (old project), then 0, then 1 some time after the action is "on".
+
+    When Bitwig doesn't push the 1, the final refresh finds it.
+    """
+    monkeypatch.setenv("BITWIG_MCP_NEW_PROJECT_TIMEOUT", "1.0")
+    # Longer than the confirm timeout, so only new_project_timeout can cover it
+    monkeypatch.setenv("BITWIG_MCP_CONFIRM_TIMEOUT", "0.1")
+    controller = _new_project_controller()
+    server = controller.server
+    open_project = controller.client.run_action.side_effect
+    engine = {}
+
+    def run_action(slot):
+        if slot == 1:
+            open_project(slot)
+            engine["value"] = 0
+        else:
+            threading.Timer(0.3, start_engine).start()
+
+    def start_engine():
+        engine["value"] = 1
+        if pushed:
+            server._default_handler("/project/engine", 1)
+
+    def refresh():
+        server._default_handler("/project/engine", engine["value"])
+        server._default_handler("/track/1/exists", 1)
+        server._default_handler("/track/1/recordQuantization", "OFF")
+
+    controller.client.run_action.side_effect = run_action
+    controller.client.refresh.side_effect = refresh
+
+    result = await execute_tool(controller, "new_project", {})
+
+    assert result[0].text == _OPENED
+
+
+@pytest.mark.asyncio
 async def test_new_project_engine_already_on(short_timeouts):
     """An unchanged engine state is asked for again, and left alone."""
     controller = _new_project_controller()
