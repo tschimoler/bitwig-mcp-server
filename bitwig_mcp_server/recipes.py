@@ -16,6 +16,7 @@ from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, ValidationEr
 from bitwig_mcp_server.settings import get_settings
 
 MAX_VOLUME_DB = 6.0
+MAX_PAN = 100.0
 _SLOT_PLACEHOLDER = "{slot}"
 
 
@@ -37,6 +38,20 @@ def _check_volume_db(value: Any) -> float:
 VolumeDb = Annotated[float, BeforeValidator(_check_volume_db)]
 
 
+def _check_pan(value: Any) -> float:
+    """Accept a number from -100 (hard left) to +100 (hard right); 0 is centre."""
+    # bool is a subclass of int; NaN and infinities fail the range check
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        if -MAX_PAN <= value <= MAX_PAN:
+            return float(value)
+    raise ValueError(
+        f"must be a number from -{MAX_PAN:g} (hard left) to +{MAX_PAN:g} (hard right)"
+    )
+
+
+Pan = Annotated[float, BeforeValidator(_check_pan)]
+
+
 class _Model(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -46,6 +61,7 @@ class Defaults(_Model):
 
     arm: bool = False
     volume_db: Optional[VolumeDb] = None  # None leaves the track's volume alone
+    pan: Optional[Pan] = None  # None means centre (0)
     sends: Dict[str, VolumeDb] = Field(default_factory=dict)
 
 
@@ -58,6 +74,7 @@ class Instrument(_Model):
     label: Optional[Literal["optional"]] = None
     arm: Optional[bool] = None
     volume_db: Optional[VolumeDb] = None
+    pan: Optional[Pan] = None
     sends: Optional[Dict[str, VolumeDb]] = None
     notes: Optional[str] = None
 
@@ -78,8 +95,14 @@ class ResolvedRecipe(_Model):
     kind: str
     arm: bool
     volume_db: Optional[float]
+    pan: float
     sends: Dict[str, float]
     label: Optional[str] = None
+
+
+def _first_set(*values: Optional[float]) -> float:
+    """Return the first value that isn't None, so an explicit 0 still wins."""
+    return next(v for v in values if v is not None)
 
 
 class Recipes(_Model):
@@ -126,6 +149,7 @@ class Recipes(_Model):
                 if instrument.volume_db is None
                 else instrument.volume_db
             ),
+            pan=_first_set(instrument.pan, defaults.pan, 0.0),
             sends=dict(sends),
             label=label,
         )
@@ -254,14 +278,18 @@ def describe_recipes(recipes: Recipes) -> str:
         volume = (
             "unchanged" if resolved.volume_db is None else f"{resolved.volume_db:g} dB"
         )
+        pan = ""
+        if resolved.pan != 0:
+            side = "left" if resolved.pan < 0 else "right"
+            pan = f", pan {abs(resolved.pan):g} {side}"
         slots = (
             f" (slots {', '.join(map(str, instrument.slot))})"
             if instrument.slot
             else ""
         )
         lines.append(
-            f"- {name}: track \"{instrument.track}\"{slots}, {instrument.kind}, "
-            f"arm {'on' if resolved.arm else 'off'}, volume {volume}"
+            f'- {name}: track "{instrument.track}"{slots}, {instrument.kind}, '
+            f"arm {'on' if resolved.arm else 'off'}, volume {volume}{pan}"
         )
 
     lines += ["", "Sessions:"]
