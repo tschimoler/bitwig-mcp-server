@@ -150,11 +150,15 @@ Set `BITWIG_MCP_RECIPES_PATH` to use a different file. Volumes and sends are in 
   in a new project, then disarm all tracks and arm those whose recipe says so
 
 Both need the actions `activate_track` uses; `apply_session` also needs action 9 (Global
-Arm Off). Neither sets pan yet. Activation can't be confirmed yet. Running a recipe with
-a `label` renames the track, so applying it again won't find the template name.
+Arm Off). Neither sets pan yet. Running a recipe with a `label` renames the track, so
+applying it again won't find the template name.
+
+Activation is checked against Bitwig and retried once. A track that still isn't active
+isn't armed.
 
 With `new_project`, nothing is activated until the audio engine is on and the session's
-tracks are listed (`BITWIG_MCP_PROJECT_READY_TIMEOUT`, 30 s). Arm changes get longer to
+tracks are listed (`BITWIG_MCP_PROJECT_READY_TIMEOUT`, 30 s), followed by a short wait
+(`BITWIG_MCP_NEW_PROJECT_SETTLE_DELAY`, 3 s). Arm changes get longer to
 confirm (`BITWIG_MCP_ARM_CONFIRM_TIMEOUT`, 10 s).
 
 ### Information

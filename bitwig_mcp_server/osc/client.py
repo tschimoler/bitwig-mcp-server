@@ -471,6 +471,14 @@ class BitwigOSCClient:
 
         self.send(f"/track/add/{track_type.lower()}", 1)
 
+    def select_master_track(self) -> None:
+        """Select the master track
+
+        Raises:
+            ConnectionError: If unable to send the command
+        """
+        self.send("/master/select", 1)
+
     def select_track(self, track_index: int) -> None:
         """Select a track by its index
 

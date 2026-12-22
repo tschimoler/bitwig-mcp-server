@@ -57,6 +57,8 @@ _BANK_QUIET = 1.0
 _BANK_QUIET_TIMEOUT = 15.0
 _ECHO_TIMEOUT = 2.0  # An idle Bitwig reports a change well within this
 _PROJECT_POLL = 1.0  # Between looks at a project that is still opening
+_ACTIVATE_CONFIRM_TIMEOUT = 5.0
+_ACTIVATE_RETRY_DELAY = 2.0
 _FX_TOOLS = frozenset({"list_fx_tracks", "set_fx_track_volume", "toggle_fx_track_mute"})
 
 # DrivenByMoss action slots used to activate and deactivate tracks
@@ -1663,12 +1665,16 @@ def _require_mapped_slot(slot: int, settings: Settings) -> None:
 
 
 async def _set_track_active(
-    controller: BitwigOSCController, arguments: Dict[str, Any], active: bool
+    controller: BitwigOSCController,
+    arguments: Dict[str, Any],
+    active: bool,
+    show_hidden: bool = True,
 ) -> str:
     """Activate or deactivate a track through Bitwig's own actions.
 
     Bitwig ignores these actions unless it is the frontmost app, and hidden
     (deactivated) tracks can't be selected, so they are shown for the duration.
+    Pass show_hidden=False to leave the show/hide toggle alone.
     """
     track_index = arguments.get("track_index")
 
@@ -1701,7 +1707,8 @@ async def _set_track_active(
         await bring_bitwig_to_front(verb)
 
         # A toggle: the finally block sends it again to hide the tracks
-        controller.client.run_action(_TOGGLE_DEACTIVATED_TRACKS_SLOT)
+        if show_hidden:
+            controller.client.run_action(_TOGGLE_DEACTIVATED_TRACKS_SLOT)
         try:
             await asyncio.sleep(settings.show_tracks_delay)
             controller.client.select_track(track_index)
@@ -1736,7 +1743,8 @@ async def _set_track_active(
             try:
                 await asyncio.sleep(settings.hide_tracks_delay)
             finally:
-                controller.client.run_action(_TOGGLE_DEACTIVATED_TRACKS_SLOT)
+                if show_hidden:
+                    controller.client.run_action(_TOGGLE_DEACTIVATED_TRACKS_SLOT)
 
     return (
         f'{verb} sent to track {track_index} ("{track_name}"). '
@@ -1898,6 +1906,64 @@ async def _apply_send(
     return f"{fx_name} {format_db(expected)} dB", []
 
 
+async def _confirm_active(controller: BitwigOSCController, track_index: int) -> bool:
+    # A retry delay as long as the timeout means only one /refresh
+    return await _confirm_value(
+        controller,
+        f"/track/{track_index}/activated",
+        bool,
+        f"/track/{track_index}/{_LAST_TRACK_FIELD}",
+        _ACTIVATE_CONFIRM_TIMEOUT,
+        _ACTIVATE_CONFIRM_TIMEOUT,
+    )
+
+
+async def _activate_confirmed(
+    controller: BitwigOSCController, track_index: int
+) -> bool:
+    """Activate a track and check that Bitwig did it, retrying once.
+
+    Bitwig can drop actions, including either show/hide toggle, and whether the
+    deactivated tracks are showing can't be read. A hidden track can't be activated,
+    so the retry first tries without the toggle: if that works they were showing,
+    and one toggle hides them again. Otherwise it runs the usual show and hide.
+
+    Returns:
+        Whether Bitwig reports the track active
+    """
+    address = f"/track/{track_index}/activated"
+    get = controller.server.get_message
+    arguments = {"track_index": track_index}
+    # An active track must not reach the retry: it would look like proof of showing
+    if get(address):
+        return True
+
+    await _set_track_active(controller, arguments, active=True)
+    if await _confirm_active(controller, track_index):
+        return True
+
+    await asyncio.sleep(_ACTIVATE_RETRY_DELAY)
+    await _settle(controller)
+    if get(address):
+        return True
+
+    if get(address) is not None:
+        # The first attempt may have left this track selected, and it could then be
+        # activated while hidden. From the master, which is always showing, a hidden
+        # track can't be selected, and activating the master changes nothing
+        controller.client.select_master_track()
+        await asyncio.sleep(get_settings().select_track_delay)
+        await _set_track_active(controller, arguments, active=True, show_hidden=False)
+        if await _confirm_active(controller, track_index):
+            await asyncio.sleep(get_settings().hide_tracks_delay)
+            controller.client.run_action(_TOGGLE_DEACTIVATED_TRACKS_SLOT)
+            return True
+        await _settle(controller)
+
+    await _set_track_active(controller, arguments, active=True)
+    return await _confirm_active(controller, track_index)
+
+
 class _AppliedTrack:
     """What applying one recipe did to its track."""
 
@@ -1905,7 +1971,8 @@ class _AppliedTrack:
         self.recipe = recipe
         self.index = index
         self.name = recipe.track
-        self.done = ["activate sent"]
+        self.active = False
+        self.done: List[str] = []
         self.problems: List[str] = []
 
     @property
@@ -1929,9 +1996,18 @@ async def _apply_track(
     index = await _find_track(controller, recipe.track)
     # Bitwig can drop the toggle that shows hidden tracks while it is still sending
     await _settle(controller)
-    await _set_track_active(controller, {"track_index": index}, active=True)
-    await _settle(controller)
     applied = _AppliedTrack(recipe, index)
+    applied.active = await _activate_confirmed(controller, index)
+    if applied.active:
+        applied.done.append("active")
+    else:
+        applied.done.append("NOT active")
+        applied.problems.append(
+            "activation failed after a retry. Deactivated tracks may be left "
+            f"showing: run_action {_TOGGLE_DEACTIVATED_TRACKS_SLOT} toggles them"
+            + (", and it wasn't armed" if recipe.arm else "")
+        )
+    await _settle(controller)
 
     if recipe.label is not None:
         try:
@@ -2019,8 +2095,6 @@ def _recipe_report(
     ]
     if failed:
         lines += ["", "Failed or not confirmed:", *(f"- {f}" for f in failed)]
-    if applied:
-        lines += ["", "Activation can't be confirmed yet (PRU-12); check Bitwig."]
     return "\n".join(lines)
 
 
@@ -2047,7 +2121,8 @@ async def _apply_recipe(
 
     recipe = load_recipes().resolve(name, slot, label)
     applied = await _apply_track(controller, recipe)
-    if recipe.arm:
+    # Arm can't be cleared on a deactivated track
+    if recipe.arm and applied.active:
         await _arm_track(controller, applied)
     return _recipe_report([applied], [], [])
 
@@ -2125,6 +2200,8 @@ async def _wait_for_project(
             )
         await asyncio.sleep(_PROJECT_POLL)
 
+    # The engine can still be starting when OSC has already gone quiet
+    await asyncio.sleep(get_settings().new_project_settle_delay)
     await _settle(controller)
 
 
@@ -2161,13 +2238,13 @@ async def _apply_session(
             failures.append(f'{recipe.name} (track "{recipe.track}"): {e}')
 
     # With nothing set up, leave the arm states of the open project alone
-    if applied:
+    if any(track.active for track in applied):
         try:
             failures += await _disarm_all(controller)
         except Exception as e:
             failures.append(f"Global Arm Off: {e}")
         for track in applied:
-            if track.recipe.arm:
+            if track.recipe.arm and track.active:
                 await _arm_track(controller, track)
 
     return _recipe_report(applied, failures, notes)

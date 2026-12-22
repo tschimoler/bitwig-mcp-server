@@ -85,6 +85,15 @@ class Settings(BaseSettings):
         ),
     )
 
+    new_project_settle_delay: float = Field(
+        default=3.0,
+        ge=0,
+        description=(
+            "Seconds apply_session waits after a new project's audio engine is on, "
+            "before it activates anything"
+        ),
+    )
+
     # check_levels thresholds, on the 0-127 VU scale
     level_silent_threshold: int = Field(
         default=20,

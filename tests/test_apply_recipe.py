@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from bitwig_mcp_server.mcp import tools
 from bitwig_mcp_server.mcp.tools import execute_tool
 from bitwig_mcp_server.recipes import RecipeError, load_recipes
 from bitwig_mcp_server.settings import Settings
@@ -32,6 +33,7 @@ def _bitwig():
                 f"/track/{i}/exists": 1,
                 f"/track/{i}/name": name,
                 f"/track/{i}/recarm": 0,
+                f"/track/{i}/activated": 0,
                 f"/track/{i}/send/1/name": "Chompi FX",
                 f"/track/{i}/send/2/name": "H9",
             }
@@ -40,6 +42,7 @@ def _bitwig():
     state["/project/engine"] = 1
 
     controller = MagicMock()
+    controller.state = state
     server = controller.server
     server.fx_bank_active = None
     server.get_message.side_effect = state.get
@@ -84,6 +87,10 @@ def _bitwig():
     return controller, state
 
 
+def _activated(controller, arguments, active, show_hidden=True):
+    controller.state[f"/track/{arguments['track_index']}/activated"] = 1
+
+
 @pytest.fixture(autouse=True)
 def activate():
     """Stand in for activation (which drives the macOS window) and the file."""
@@ -93,6 +100,7 @@ def activate():
         patch(f"{TOOLS}._set_track_active", new_callable=AsyncMock) as activate,
         patch(f"{TOOLS}.asyncio.sleep", new_callable=AsyncMock),
     ):
+        activate.side_effect = _activated
         yield activate
 
 
@@ -121,7 +129,7 @@ async def test_apply_recipe_finds_track_by_name_and_sets_it_up(activate):
     controller.client.set_track_send_enabled.assert_not_called()
     assert state["/track/2/send/2/activated"] == 1
     assert state["/track/2/recarm"] == 1
-    assert '2 "NUSS": activate sent, volume -6.' in text
+    assert '2 "NUSS": active, volume -6.' in text
     assert "send H9 -17.9 dB" in text
     assert "armed" in text
     assert "Failed" not in text
@@ -151,7 +159,7 @@ async def test_apply_recipe_renames_to_the_label():
     )
 
     assert state["/track/5/name"] == "Euro 3 - Plaits"
-    assert '5 "Euro 3 - Plaits": activate sent, renamed from "Euro 3"' in text
+    assert '5 "Euro 3 - Plaits": active, renamed from "Euro 3"' in text
 
 
 @pytest.mark.asyncio
@@ -249,8 +257,8 @@ async def test_apply_session_continues_past_a_failed_recipe():
 
     text = await _run(controller, "apply_session", name="modular-jam")
 
-    assert '4 "Euro 2": activate sent' in text
-    assert '1 "Grandmother": activate sent' in text
+    assert '4 "Euro 2": active' in text
+    assert '1 "Grandmother": active' in text
     assert '- euro (track "Euro 1"): No track named "Euro 1"' in text
 
 
@@ -315,7 +323,9 @@ async def _new_session(controller, ready_timeout=0.05):
         patch(
             f"{TOOLS}.get_settings",
             return_value=Settings(
-                project_ready_timeout=ready_timeout, confirm_timeout=0.01
+                project_ready_timeout=ready_timeout,
+                confirm_timeout=0.01,
+                new_project_settle_delay=0,
             ),
         ),
     ):
@@ -425,3 +435,114 @@ def test_send_db_to_value_refuses_above_0_db():
     with pytest.raises(ValueError, match=r"^\+3 dB is above the send maximum of 0 dB$"):
         send_db_to_value(3)
     assert send_db_to_value(0) == 127
+
+
+_real_set_track_active = tools._set_track_active
+
+
+class _Window:
+    """Bitwig's side of activation: a visibility toggle, a selection and actions.
+
+    `dropped` holds the positions, counting from 0, of the actions Bitwig ignores.
+    """
+
+    def __init__(self, controller, dropped=(), showing=False):
+        self.state = controller.state
+        self.showing = showing
+        self.dropped = set(dropped)
+        self.actions = 0
+        self.selected = None
+        controller.client.select_track.side_effect = self.select
+        controller.client.select_master_track.side_effect = self.select_master
+        controller.client.run_action.side_effect = self.run_action
+
+    def select(self, index):
+        # A hidden track can't be selected, so the selection stays where it was
+        if self.showing or self.state[f"/track/{index}/activated"]:
+            self.selected = index
+
+    def select_master(self):
+        self.selected = None
+
+    def run_action(self, slot):
+        self.actions += 1
+        if self.actions - 1 in self.dropped:
+            return
+        if slot == 17:
+            self.showing = not self.showing
+        elif slot == 5 and self.selected:
+            self.state[f"/track/{self.selected}/activated"] = 1
+
+
+async def _apply_with_window(controller, activate):
+    activate.side_effect = _real_set_track_active
+    with patch(f"{TOOLS}.bring_bitwig_to_front", new_callable=AsyncMock):
+        return await _run(controller, "apply_recipe", name="nuss")
+
+
+# Actions of a first attempt: 0 show, 1 focus headers, 2 activate, 3 hide
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "dropped, showing",
+    [
+        ((), False),
+        ((2, 3), False),  # seen live: only the show landed, so they stay showing
+        ((2,), False),  # hidden again, but not activated
+        ((1,), False),
+        ((0, 1, 2, 3), False),  # everything dropped
+        ((0,), False),  # the show is lost and the hide shows them
+        ((), True),  # left showing by something earlier
+    ],
+)
+async def test_activation_retries_and_leaves_tracks_hidden(activate, dropped, showing):
+    controller, state = _bitwig()
+    window = _Window(controller, dropped, showing)
+
+    text = await _apply_with_window(controller, activate)
+
+    assert state["/track/2/activated"] == 1
+    assert window.showing is False
+    assert '2 "NUSS": active, ' in text
+    assert "Failed" not in text
+
+
+@pytest.mark.asyncio
+async def test_activation_that_keeps_failing_is_reported_and_not_armed(activate):
+    controller, state = _bitwig()
+    _Window(controller, dropped=range(100))
+
+    text = await _apply_with_window(controller, activate)
+
+    assert '2 "NUSS": NOT active' in text
+    assert "activation failed after a retry" in text
+    controller.client.set_track_record_arm.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_active_track_is_not_activated_again(activate):
+    controller, state = _bitwig()
+    state["/track/2/activated"] = 1
+
+    text = await _run(controller, "apply_recipe", name="nuss")
+
+    activate.assert_not_awaited()
+    assert '2 "NUSS": active, ' in text
+
+
+@pytest.mark.asyncio
+async def test_new_project_settles_before_the_first_activation(activate):
+    controller, _ = _bitwig()
+    order = []
+    activate.side_effect = lambda c, a, active: order.append("activate") or _activated(
+        c, a, active
+    )
+
+    with patch(f"{TOOLS}.asyncio.sleep", new_callable=AsyncMock) as sleep:
+        sleep.side_effect = lambda seconds: order.append(seconds)
+        with patch(f"{TOOLS}._new_project", new_callable=AsyncMock) as new_project:
+            new_project.return_value = "New project opened"
+            await _run(
+                controller, "apply_session", name="modular-jam", new_project=True
+            )
+
+    assert order.index(3.0) < order.index("activate")
