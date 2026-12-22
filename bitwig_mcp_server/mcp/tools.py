@@ -1983,10 +1983,49 @@ class _AppliedTrack:
         return f"{self.title}: {', '.join(self.done)}"
 
 
+_NAME_CHARS = str.maketrans(
+    {
+        "\u2012": "-",
+        "\u2013": "-",
+        "\u2014": "-",
+        "\u2018": "'",
+        "\u2019": "'",
+        "\u201c": '"',
+        "\u201d": '"',
+    }
+)
+
+
+def _plain_name(name: Any) -> str:
+    """A track name without what Bitwig may change: fancy dashes, quotes, edges."""
+    return str(name).translate(_NAME_CHARS).strip()
+
+
+async def _rename_applied(
+    controller: BitwigOSCController, applied: "_AppliedTrack", label: str
+) -> None:
+    """Rename a recipe's track and note the name Bitwig shows for it."""
+    address = f"/track/{applied.index}/name"
+    controller.client.rename_track(applied.index, label)
+    if not await _confirm_value(
+        controller,
+        address,
+        lambda v: v is not None and _plain_name(v) == _plain_name(label),
+        f"/track/{applied.index}/{_LAST_TRACK_FIELD}",
+        _FLAG_RETRY_DELAY,
+    ):
+        applied.problems.append(f'Bitwig didn\'t confirm the rename to "{label}"')
+        return
+
+    applied.name = str(controller.server.get_message(address))
+    shown = "" if applied.name == label else f' to "{applied.name}"'
+    applied.done.append(f'renamed from "{applied.recipe.track}"{shown}')
+
+
 async def _apply_track(
     controller: BitwigOSCController, recipe: ResolvedRecipe
 ) -> _AppliedTrack:
-    """Activate a recipe's track and set its label, volume and sends, but not arm.
+    """Activate a recipe's track and set its volume, sends and label, but not arm.
 
     A step that fails is noted on the result and the later steps still run.
 
@@ -2008,25 +2047,6 @@ async def _apply_track(
             + (", and it wasn't armed" if recipe.arm else "")
         )
     await _settle(controller)
-
-    if recipe.label is not None:
-        try:
-            controller.client.rename_track(index, recipe.label)
-            if await _confirm_value(
-                controller,
-                f"/track/{index}/name",
-                lambda v: v == recipe.label,
-                f"/track/{index}/{_LAST_TRACK_FIELD}",
-                _FLAG_RETRY_DELAY,
-            ):
-                applied.name = recipe.label
-                applied.done.append(f'renamed from "{recipe.track}"')
-            else:
-                applied.problems.append(
-                    f'Bitwig didn\'t confirm the rename to "{recipe.label}"'
-                )
-        except Exception as e:
-            applied.problems.append(f"rename: {e}")
 
     if recipe.volume_db is not None:
         try:
@@ -2056,6 +2076,14 @@ async def _apply_track(
             applied.problems.extend(problems)
         except Exception as e:
             applied.problems.append(f"send to {fx_name}: {e}")
+
+    # Last, because a rename makes Bitwig resend the track's data, and that holds up
+    # the reports the steps above wait for
+    if recipe.label is not None:
+        try:
+            await _rename_applied(controller, applied, recipe.label)
+        except Exception as e:
+            applied.problems.append(f"rename: {e}")
 
     return applied
 

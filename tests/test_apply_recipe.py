@@ -159,7 +159,8 @@ async def test_apply_recipe_renames_to_the_label():
     )
 
     assert state["/track/5/name"] == "Euro 3 - Plaits"
-    assert '5 "Euro 3 - Plaits": active, renamed from "Euro 3"' in text
+    assert '5 "Euro 3 - Plaits": active, volume -6.0 dB' in text
+    assert 'renamed from "Euro 3"' in text
 
 
 @pytest.mark.asyncio
@@ -546,3 +547,42 @@ async def test_new_project_settles_before_the_first_activation(activate):
             )
 
     assert order.index(3.0) < order.index("activate")
+
+
+@pytest.mark.asyncio
+async def test_rename_is_confirmed_when_bitwig_changes_the_punctuation():
+    controller, state = _bitwig()
+    controller.client.rename_track.side_effect = lambda i, n: state.update(
+        {f"/track/{i}/name": "Euro 3 - Plaits's"}
+    )
+
+    text = await _run(
+        controller,
+        "apply_recipe",
+        name="euro",
+        slot=3,
+        label=" Euro 3 \u2013 Plaits\u2019s ",
+    )
+
+    assert '5 "Euro 3 - Plaits\'s": active' in text
+    assert 'renamed from "Euro 3" to "Euro 3 - Plaits\'s"' in text
+    assert "Failed" not in text
+
+
+@pytest.mark.asyncio
+async def test_rename_comes_after_volume_and_sends():
+    controller, _ = _bitwig()
+
+    await _run(controller, "apply_recipe", name="euro", slot=3, label="Plaits")
+    await _run(controller, "apply_recipe", name="nuss", label="Nuss 2")
+
+    calls = _sent(
+        controller, "set_track_volume", "set_track_send_volume", "rename_track"
+    )
+    assert [c[0] for c in calls] == [
+        "set_track_volume",
+        "rename_track",
+        "set_track_volume",
+        "set_track_send_volume",
+        "rename_track",
+    ]
