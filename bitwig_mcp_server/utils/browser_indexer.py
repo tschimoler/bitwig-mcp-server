@@ -13,15 +13,16 @@ import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, List, Optional, TypedDict
+from typing import Any, Dict, List, Optional, Tuple, TypedDict
 from urllib.parse import urljoin
 
 import chromadb
-import requests
+import requests  # type: ignore[import-untyped]  # no stubs installed
 from bs4 import BeautifulSoup
 from chromadb.config import Settings
 from sentence_transformers import SentenceTransformer
 
+from bitwig_mcp_server.osc.client import BitwigOSCClient
 from bitwig_mcp_server.osc.controller import BitwigOSCController
 
 # Setup logging
@@ -29,7 +30,14 @@ logger = logging.getLogger(__name__)
 
 
 # Define data structures for the device index
-class DeviceMetadata(TypedDict):
+class _LateDeviceMetadata(TypedDict, total=False):
+    """Keys that are only added for some devices."""
+
+    clean_name: str  # Name without any parenthesised suffix
+    source_tab: str  # Browser tab the device was collected from
+
+
+class DeviceMetadata(_LateDeviceMetadata):
     name: str
     type: str  # Instrument, Effect, etc.
     category: str  # EQ, Delay, Synth, etc.
@@ -50,7 +58,7 @@ class BitwigBrowserIndexer:
 
     def __init__(
         self,
-        persistent_dir: str = None,
+        persistent_dir: Optional[str] = None,
         embedding_model: str = "sentence-transformers/all-MiniLM-L6-v2",
         collection_name: str = "bitwig_devices",
     ):
@@ -85,11 +93,25 @@ class BitwigBrowserIndexer:
         self.collection = self.get_or_create_collection()
 
         # Initialize the embedding model (lazy-loaded on first use)
-        self._embedding_model = None
+        self._embedding_model: Optional[SentenceTransformer] = None
 
         # Initialize controller and client (will be set later)
-        self.controller = None
-        self.client = None
+        self.controller: Optional[BitwigOSCController] = None
+        self.client: Optional[BitwigOSCClient] = None
+
+    @property
+    def _osc(self) -> BitwigOSCController:
+        """The OSC controller, which must have been initialized."""
+        if self.controller is None:
+            raise RuntimeError("OSC controller is not initialized")
+        return self.controller
+
+    @property
+    def _osc_client(self) -> BitwigOSCClient:
+        """The OSC client, which must have been initialized."""
+        if self.client is None:
+            raise RuntimeError("OSC client is not initialized")
+        return self.client
 
     @property
     def embedding_model(self) -> SentenceTransformer:
@@ -99,7 +121,7 @@ class BitwigBrowserIndexer:
             self._embedding_model = SentenceTransformer(self.embedding_model_name)
         return self._embedding_model
 
-    def get_or_create_collection(self):
+    def get_or_create_collection(self) -> Any:
         """Get or create the ChromaDB collection."""
         try:
             # Try to get an existing collection
@@ -169,11 +191,11 @@ class BitwigBrowserIndexer:
                     )
 
                     # Refresh the controller to get initial state
-                    self.client.refresh()
+                    self._osc_client.refresh()
                     await asyncio.sleep(2.0)
 
                     # Try to get basic transport info
-                    self.client.refresh()
+                    self._osc_client.refresh()
                     await asyncio.sleep(1.0)
 
                     # Try multiple endpoints to verify connection
@@ -185,7 +207,7 @@ class BitwigBrowserIndexer:
 
                     responses = []
                     for endpoint in endpoints_to_check:
-                        response = self.controller.server.get_message(endpoint)
+                        response = self._osc.server.get_message(endpoint)
                         responses.append((endpoint, response))
                         if response is not None:
                             success = True
@@ -221,7 +243,7 @@ class BitwigBrowserIndexer:
             logger.exception(f"Error initializing controller: {e}")
             return False
 
-    async def close_controller(self, external_controller=False) -> None:
+    async def close_controller(self, external_controller: bool = False) -> None:
         """Close the OSC controller.
 
         Args:
@@ -299,15 +321,15 @@ class BitwigBrowserIndexer:
             logger.info(f"Opening Bitwig browser for device (attempt {attempt+1}/3)...")
 
             # Make sure client is refreshed
-            self.client.refresh()
+            self._osc_client.refresh()
             await asyncio.sleep(1.0)
 
             # Try to open browser
-            self.client.browse_for_device("after")
+            self._osc_client.browse_for_device("after")
             await asyncio.sleep(2.0)  # Longer wait time for browser to open
 
             # Check if browser is active
-            browser_active = self.controller.server.get_message("/browser/isActive")
+            browser_active = self._osc.server.get_message("/browser/isActive")
             logger.info(f"Browser active: {browser_active}")
 
             if browser_active:
@@ -318,11 +340,11 @@ class BitwigBrowserIndexer:
                     f"Browser failed to open on attempt {attempt+1}, retrying..."
                 )
                 # Try closing browser if it might be stuck
-                self.client.cancel_browser()
+                self._osc_client.cancel_browser()
                 await asyncio.sleep(1.0)
 
         # Final check if browser is active
-        if not self.controller.server.get_message("/browser/isActive"):
+        if not self._osc.server.get_message("/browser/isActive"):
             logger.error(
                 "Browser failed to open after multiple attempts. Please check if:"
                 "\n1. Bitwig Studio is running with a project open"
@@ -333,16 +355,16 @@ class BitwigBrowserIndexer:
 
         # Clear the browser state by closing and reopening
         logger.info("Resetting browser state...")
-        self.client.cancel_browser()
+        self._osc_client.cancel_browser()
         await asyncio.sleep(1.0)
-        self.client.browse_for_device("after")
+        self._osc_client.browse_for_device("after")
         await asyncio.sleep(2.0)
 
         # Go to the first tab by repeatedly going back
         # This ensures we start from a consistent position
         logger.info("Navigating to first browser tab...")
         for _ in range(10):  # Try up to 10 times
-            self.client.navigate_browser_tab("-")
+            self._osc_client.navigate_browser_tab("-")
             await asyncio.sleep(0.3)
 
         # Now collect all tabs by navigating forward
@@ -358,11 +380,11 @@ class BitwigBrowserIndexer:
             # Get current tab name with retry
             current_tab = None
             for retry in range(3):
-                current_tab = self.controller.server.get_message("/browser/tab")
+                current_tab = self._osc.server.get_message("/browser/tab")
                 if current_tab is not None:
                     break
                 await asyncio.sleep(0.5)
-                self.client.refresh()
+                self._osc_client.refresh()
                 await asyncio.sleep(0.5)
 
             # Skip if we couldn't get the tab name
@@ -380,7 +402,7 @@ class BitwigBrowserIndexer:
                     break
 
                 # Try to move to next tab anyway
-                self.client.navigate_browser_tab("+")
+                self._osc_client.navigate_browser_tab("+")
                 await asyncio.sleep(0.7)  # Longer wait time after failure
                 continue
 
@@ -404,7 +426,7 @@ class BitwigBrowserIndexer:
             last_tab = current_tab
 
             # Move to the next tab
-            self.client.navigate_browser_tab("+")
+            self._osc_client.navigate_browser_tab("+")
             await asyncio.sleep(0.7)  # Longer wait time for tab change
 
         # If we couldn't detect any tabs, use default tabs as fallback
@@ -440,13 +462,13 @@ class BitwigBrowserIndexer:
             return False
 
         # Check if browser is active
-        browser_active = self.controller.server.get_message("/browser/isActive")
+        browser_active = self._osc.server.get_message("/browser/isActive")
         if not browser_active:
             logger.error("Browser is not active")
             return False
 
         # Check current tab
-        current_tab = self.controller.server.get_message("/browser/tab")
+        current_tab = self._osc.server.get_message("/browser/tab")
         logger.info(f"Current browser tab: {current_tab}")
 
         # Already on the target tab
@@ -460,10 +482,10 @@ class BitwigBrowserIndexer:
 
         for attempt in range(max_attempts):
             # Navigate to the next tab
-            self.client.navigate_browser_tab("+")
+            self._osc_client.navigate_browser_tab("+")
             await asyncio.sleep(0.5)
 
-            current_tab = self.controller.server.get_message("/browser/tab")
+            current_tab = self._osc.server.get_message("/browser/tab")
             logger.info(
                 f"Current browser tab ({attempt+1}/{max_attempts}): {current_tab}"
             )
@@ -484,14 +506,14 @@ class BitwigBrowserIndexer:
             True if successfully navigated, False otherwise
         """
         # First, open the browser if not already open
-        browser_active = self.controller.server.get_message("/browser/isActive")
+        browser_active = self._osc.server.get_message("/browser/isActive")
         if not browser_active:
             logger.info("Opening Bitwig browser for device...")
-            self.client.browse_for_device("after")
+            self._osc_client.browse_for_device("after")
             await asyncio.sleep(1.0)
 
             # Check again
-            browser_active = self.controller.server.get_message("/browser/isActive")
+            browser_active = self._osc.server.get_message("/browser/isActive")
             if not browser_active:
                 logger.error(
                     "Browser failed to open. Please ensure Bitwig Studio is running."
@@ -499,7 +521,7 @@ class BitwigBrowserIndexer:
                 return False
 
         # Check current tab
-        current_tab = self.controller.server.get_message("/browser/tab")
+        current_tab = self._osc.server.get_message("/browser/tab")
         logger.info(f"Current browser tab: {current_tab}")
 
         # In Bitwig Studio 5, the main browser tab appears to be called "Result" instead of "Everything"
@@ -524,17 +546,13 @@ class BitwigBrowserIndexer:
             return 0
 
         # Refresh to get current state
-        self.client.refresh()
+        self._osc_client.refresh()
         await asyncio.sleep(1.0)
 
         # Get wildcard information from first filter (Location)
         location_wildcard_hits = None
-        location_filter_name = self.controller.server.get_message(
-            "/browser/filter/1/name"
-        )
-        location_wildcard = self.controller.server.get_message(
-            "/browser/filter/1/wildcard"
-        )
+        location_filter_name = self._osc.server.get_message("/browser/filter/1/name")
+        location_wildcard = self._osc.server.get_message("/browser/filter/1/wildcard")
 
         if location_filter_name and location_wildcard:
             logger.info(
@@ -543,11 +561,11 @@ class BitwigBrowserIndexer:
 
             # Check all items in this filter to find the wildcard
             for i in range(1, 17):
-                item_name = self.controller.server.get_message(
+                item_name = self._osc.server.get_message(
                     f"/browser/filter/1/item/{i}/name"
                 )
                 if item_name == location_wildcard:
-                    hits = self.controller.server.get_message(
+                    hits = self._osc.server.get_message(
                         f"/browser/filter/1/item/{i}/hits"
                     )
                     logger.info(
@@ -558,12 +576,8 @@ class BitwigBrowserIndexer:
 
         # Get wildcard information from second filter (File Type)
         filetype_wildcard_hits = None
-        filetype_filter_name = self.controller.server.get_message(
-            "/browser/filter/2/name"
-        )
-        filetype_wildcard = self.controller.server.get_message(
-            "/browser/filter/2/wildcard"
-        )
+        filetype_filter_name = self._osc.server.get_message("/browser/filter/2/name")
+        filetype_wildcard = self._osc.server.get_message("/browser/filter/2/wildcard")
 
         if filetype_filter_name and filetype_wildcard:
             logger.info(
@@ -572,11 +586,11 @@ class BitwigBrowserIndexer:
 
             # Check all items in this filter to find the wildcard
             for i in range(1, 17):
-                item_name = self.controller.server.get_message(
+                item_name = self._osc.server.get_message(
                     f"/browser/filter/2/item/{i}/name"
                 )
                 if item_name == filetype_wildcard:
-                    hits = self.controller.server.get_message(
+                    hits = self._osc.server.get_message(
                         f"/browser/filter/2/item/{i}/hits"
                     )
                     logger.info(
@@ -588,11 +602,11 @@ class BitwigBrowserIndexer:
         # Also check Category filter if it exists
         category_wildcard_hits = None
         for filter_index in range(3, 7):
-            filter_name = self.controller.server.get_message(
+            filter_name = self._osc.server.get_message(
                 f"/browser/filter/{filter_index}/name"
             )
             if filter_name and filter_name.lower() in ["category", "device type"]:
-                category_wildcard = self.controller.server.get_message(
+                category_wildcard = self._osc.server.get_message(
                     f"/browser/filter/{filter_index}/wildcard"
                 )
                 if category_wildcard:
@@ -602,11 +616,11 @@ class BitwigBrowserIndexer:
 
                     # Check all items in this filter to find the wildcard
                     for i in range(1, 17):
-                        item_name = self.controller.server.get_message(
+                        item_name = self._osc.server.get_message(
                             f"/browser/filter/{filter_index}/item/{i}/name"
                         )
                         if item_name == category_wildcard:
-                            hits = self.controller.server.get_message(
+                            hits = self._osc.server.get_message(
                                 f"/browser/filter/{filter_index}/item/{i}/hits"
                             )
                             logger.info(
@@ -618,15 +632,18 @@ class BitwigBrowserIndexer:
 
         # Determine the most accurate count
         all_counts = [
-            location_wildcard_hits,
-            filetype_wildcard_hits,
-            category_wildcard_hits,
+            count
+            for count in (
+                location_wildcard_hits,
+                filetype_wildcard_hits,
+                category_wildcard_hits,
+            )
+            if count is not None
         ]
-        all_counts = [count for count in all_counts if count is not None]
 
         if all_counts:
             # Use the maximum count as it's the most inclusive
-            total_items = max(all_counts)
+            total_items = int(max(all_counts))
             logger.info(f"Estimated total browser items: {total_items}")
             return total_items
         else:
@@ -645,13 +662,13 @@ class BitwigBrowserIndexer:
             return {}
 
         # Refresh to get current state
-        self.client.refresh()
+        self._osc_client.refresh()
         await asyncio.sleep(1.0)
 
         # Find the category filter
         category_filter_index = None
         for filter_index in range(1, 7):
-            filter_name = self.controller.server.get_message(
+            filter_name = self._osc.server.get_message(
                 f"/browser/filter/{filter_index}/name"
             )
             if filter_name and filter_name.lower() in ["category", "device type"]:
@@ -668,22 +685,22 @@ class BitwigBrowserIndexer:
         # Get counts for each category
         category_counts = {}
         for item_index in range(1, 17):
-            item_exists = self.controller.server.get_message(
+            item_exists = self._osc.server.get_message(
                 f"/browser/filter/{category_filter_index}/item/{item_index}/exists"
             )
             if not item_exists:
                 continue
 
-            item_name = self.controller.server.get_message(
+            item_name = self._osc.server.get_message(
                 f"/browser/filter/{category_filter_index}/item/{item_index}/name"
             )
-            item_hits = self.controller.server.get_message(
+            item_hits = self._osc.server.get_message(
                 f"/browser/filter/{category_filter_index}/item/{item_index}/hits"
             )
 
             if item_name and item_hits is not None:
                 # Skip the wildcard/any category
-                wildcard = self.controller.server.get_message(
+                wildcard = self._osc.server.get_message(
                     f"/browser/filter/{category_filter_index}/wildcard"
                 )
                 if item_name != wildcard:
@@ -734,13 +751,13 @@ class BitwigBrowserIndexer:
                 result_exists = None
                 # Try multiple times to get the result existence
                 for retry in range(3):
-                    result_exists = self.controller.server.get_message(
+                    result_exists = self._osc.server.get_message(
                         f"/browser/result/{page_item_index}/exists"
                     )
                     if result_exists is not None:
                         break
                     # Try refreshing the connection
-                    self.client.refresh()
+                    self._osc_client.refresh()
                     await asyncio.sleep(0.2)
 
                 if not result_exists:
@@ -754,7 +771,7 @@ class BitwigBrowserIndexer:
                 global_result_index += 1
 
                 # Get result name
-                result_name = self.controller.server.get_message(
+                result_name = self._osc.server.get_message(
                     f"/browser/result/{page_item_index}/name"
                 )
                 if not result_name:
@@ -770,7 +787,7 @@ class BitwigBrowserIndexer:
 
                 # Directly select this specific result item by sending the OSC command
                 # This is more reliable than using relative navigation with "+"
-                self.client.send(f"/browser/result/{page_item_index}/select", 1)
+                self._osc_client.send(f"/browser/result/{page_item_index}/select", 1)
                 await asyncio.sleep(0.5)  # Increased wait time for selection
 
                 # Collect metadata from filters
@@ -787,11 +804,11 @@ class BitwigBrowserIndexer:
                 logger.info(f"Collecting metadata for {result_name}")
 
                 # Refresh to ensure we get the latest device info
-                self.client.refresh()
+                self._osc_client.refresh()
                 await asyncio.sleep(0.3)
 
                 # First, try to get device info from the result data
-                device_type = self.controller.server.get_message(
+                device_type = self._osc.server.get_message(
                     f"/browser/result/{page_item_index}/fileType"
                 )
                 if device_type:
@@ -799,7 +816,7 @@ class BitwigBrowserIndexer:
                     logger.info(f"  Device type: {device_type}")
 
                 # Get any product info
-                product = self.controller.server.get_message(
+                product = self._osc.server.get_message(
                     f"/browser/result/{page_item_index}/product"
                 )
                 if product:
@@ -807,7 +824,7 @@ class BitwigBrowserIndexer:
                     logger.info(f"  Product: {product}")
 
                 # Get file info like path
-                file_path = self.controller.server.get_message(
+                file_path = self._osc.server.get_message(
                     f"/browser/result/{page_item_index}/path"
                 )
                 if file_path:
@@ -833,13 +850,13 @@ class BitwigBrowserIndexer:
                     logger.info("  Checking filters for additional metadata...")
 
                     for filter_index in range(1, 7):  # Up to 6 filters
-                        filter_exists = self.controller.server.get_message(
+                        filter_exists = self._osc.server.get_message(
                             f"/browser/filter/{filter_index}/exists"
                         )
                         if not filter_exists:
                             continue
 
-                        filter_name = self.controller.server.get_message(
+                        filter_name = self._osc.server.get_message(
                             f"/browser/filter/{filter_index}/name"
                         )
                         if not filter_name:
@@ -860,15 +877,15 @@ class BitwigBrowserIndexer:
                         selected_item_name = None
                         item_prefix = f"/browser/filter/{filter_index}/item"
                         for item_index in range(1, 17):
-                            if self.controller.server.get_message(
+                            if self._osc.server.get_message(
                                 f"{item_prefix}/{item_index}/isSelected"
                             ):
-                                selected_item_name = self.controller.server.get_message(
+                                selected_item_name = self._osc.server.get_message(
                                     f"{item_prefix}/{item_index}/name"
                                 )
                                 break
 
-                        wildcard = self.controller.server.get_message(
+                        wildcard = self._osc.server.get_message(
                             f"/browser/filter/{filter_index}/wildcard"
                         )
                         if selected_item_name and selected_item_name not in (
@@ -1003,21 +1020,19 @@ class BitwigBrowserIndexer:
             logger.info(f"Moving to page {page_num}...")
 
             # Directly send both page navigation commands for better reliability
-            self.client.send("/browser/page/+", 1)  # Alternative command
+            self._osc_client.send("/browser/page/+", 1)  # Alternative command
             await asyncio.sleep(0.5)
-            self.client.select_next_browser_result_page()  # Standard command
+            self._osc_client.select_next_browser_result_page()  # Standard command
             await asyncio.sleep(2.0)  # Give more time for page to load
 
             # Refresh after page navigation
-            self.client.refresh()
+            self._osc_client.refresh()
             await asyncio.sleep(1.0)
 
             # Check if we actually moved to a new page by checking the first 3 results
             first_results_on_new_page = []
             for i in range(1, 4):  # Check first 3 items
-                result_name = self.controller.server.get_message(
-                    f"/browser/result/{i}/name"
-                )
+                result_name = self._osc.server.get_message(f"/browser/result/{i}/name")
                 if result_name:
                     first_results_on_new_page.append(result_name)
 
@@ -1037,7 +1052,7 @@ class BitwigBrowserIndexer:
 
         # Cancel the browser session
         logger.info("Closing browser session...")
-        self.client.cancel_browser()
+        self._osc_client.cancel_browser()
 
         total_time = time.time() - start_time
         logger.info(
@@ -1066,7 +1081,7 @@ class BitwigBrowserIndexer:
                 logger.info("Using existing OSC controller")
                 # Refresh the existing controller to make sure it's responsive
                 try:
-                    self.client.refresh()
+                    self._osc_client.refresh()
                     await asyncio.sleep(1.0)
                 except Exception as e:
                     logger.warning(f"Error refreshing existing controller: {e}")
@@ -1144,7 +1159,7 @@ class BitwigBrowserIndexer:
             )
             if controller_exists:
                 logger.info("Setting up browser contexts to access different tabs...")
-                contexts = await setup_browser_contexts(self.controller)
+                contexts = await setup_browser_contexts(self._osc)
                 if contexts:
                     logger.info(f"Successfully set up {len(contexts)} browser contexts")
                     for context, tab in contexts.items():
@@ -1177,30 +1192,30 @@ class BitwigBrowserIndexer:
                         # Apply the right context based on name
                         if context_name == "instrument_track":
                             # Select instrument track
-                            self.client.send("/track/1/select", 1)
+                            self._osc_client.send("/track/1/select", 1)
                             await asyncio.sleep(1.0)
                             # Open browser
-                            self.client.browse_for_device("after")
+                            self._osc_client.browse_for_device("after")
                             await asyncio.sleep(1.0)
 
                         elif context_name == "audio_track":
                             # Select audio track
-                            self.client.send("/track/2/select", 1)
+                            self._osc_client.send("/track/2/select", 1)
                             await asyncio.sleep(1.0)
                             # Open browser
-                            self.client.browse_for_device("after")
+                            self._osc_client.browse_for_device("after")
                             await asyncio.sleep(1.0)
 
                         elif context_name == "before_instrument":
                             # Select instrument track
-                            self.client.send("/track/1/select", 1)
+                            self._osc_client.send("/track/1/select", 1)
                             await asyncio.sleep(1.0)
                             # Open browser before the first device
-                            self.client.browse_for_device("before")
+                            self._osc_client.browse_for_device("before")
                             await asyncio.sleep(1.0)
 
                         # Verify we got the right tab
-                        current_tab = self.controller.server.get_message("/browser/tab")
+                        current_tab = self._osc.server.get_message("/browser/tab")
                         if current_tab == tab_name:
                             logger.info(
                                 f"Successfully navigated to '{tab_name}' tab using context"
@@ -1212,7 +1227,7 @@ class BitwigBrowserIndexer:
                                 f"Context navigation failed: expected '{tab_name}' but got '{current_tab}'"
                             )
                             # Cancel browser and try again with standard navigation
-                            self.client.cancel_browser()
+                            self._osc_client.cancel_browser()
                             await asyncio.sleep(1.0)
 
                 # If context navigation failed, try standard tab navigation
@@ -1337,7 +1352,7 @@ class BitwigBrowserIndexer:
 
                     # Sanitize metadata for ChromaDB compatibility
                     # ChromaDB requires all metadata values to be str, int, float, or bool
-                    sanitized_metadata = {}
+                    sanitized_metadata: Dict[str, str | int | float | bool] = {}
                     for key, value in item.metadata.items():
                         if value is None:
                             # Replace None with empty string
@@ -1395,7 +1410,7 @@ class BitwigBrowserIndexer:
 
                 try:
                     # Validate metadata before adding (debug info)
-                    invalid_metadata = []
+                    invalid_metadata: List[Tuple[int, str, type, Any]] = []
                     for i, metadata in enumerate(metadatas):
                         for key, value in metadata.items():
                             if not isinstance(value, (str, int, float, bool)):
@@ -1517,7 +1532,7 @@ class BitwigBrowserIndexer:
 
     def get_device_count(self) -> int:
         """Get the number of devices in the index."""
-        return self.collection.count()
+        return int(self.collection.count())
 
     def get_collection_stats(self) -> Dict[str, Any]:
         """Get statistics about the collection."""
@@ -1564,7 +1579,9 @@ class BitwigBrowserIndexer:
         }
 
 
-async def create_track_with_context(controller, track_type="instrument", position=1):
+async def create_track_with_context(
+    controller: BitwigOSCController, track_type: str = "instrument", position: int = 1
+) -> bool:
     """Create a track of a specific type to set up the right browser context.
 
     Args:
@@ -1610,7 +1627,7 @@ async def create_track_with_context(controller, track_type="instrument", positio
         return False
 
 
-async def setup_browser_contexts(controller):
+async def setup_browser_contexts(controller: BitwigOSCController) -> Dict[str, str]:
     """Set up different browser contexts to access different browser tabs.
 
     Args:
@@ -1710,7 +1727,10 @@ async def setup_browser_contexts(controller):
         return contexts
 
 
-async def build_index(persistent_dir: str = None, existing_controller=None):
+async def build_index(
+    persistent_dir: Optional[str] = None,
+    existing_controller: Optional[BitwigOSCController] = None,
+) -> Optional[BitwigBrowserIndexer]:
     """Build the browser index as a standalone utility.
 
     Args:
@@ -1768,7 +1788,7 @@ async def build_index(persistent_dir: str = None, existing_controller=None):
 
         # Try to set up different browser contexts to access different tabs
         logger.info("Setting up browser contexts to access different tabs...")
-        contexts = await setup_browser_contexts(indexer.controller)
+        contexts = await setup_browser_contexts(indexer._osc)
         if contexts:
             logger.info(f"Successfully set up {len(contexts)} browser contexts")
             for context, tab in contexts.items():
@@ -1843,7 +1863,7 @@ class DeviceDescriptionScraper:
 
             for link in device_links:
                 device_name = link.text.strip()
-                device_url = urljoin(self.base_url, link["href"])
+                device_url = urljoin(self.base_url, str(link["href"]))
 
                 logger.info(f"Scraping description for: {device_name}")
 
@@ -1875,7 +1895,7 @@ class DeviceDescriptionScraper:
         return descriptions
 
 
-async def enhance_index_with_descriptions(persistent_dir: str = None):
+async def enhance_index_with_descriptions(persistent_dir: Optional[str] = None) -> int:
     """Enhance the device index with descriptions from documentation.
 
     Args:
@@ -1953,7 +1973,10 @@ async def enhance_index_with_descriptions(persistent_dir: str = None):
     return updated_count
 
 
-async def build_and_enhance_index(persistent_dir: str = None, existing_controller=None):
+async def build_and_enhance_index(
+    persistent_dir: Optional[str] = None,
+    existing_controller: Optional[BitwigOSCController] = None,
+) -> Optional[BitwigBrowserIndexer]:
     """Build the browser index and enhance it with descriptions.
 
     This is a convenience function that runs both indexing and enhancement.

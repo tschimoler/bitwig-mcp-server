@@ -6,7 +6,7 @@ Handles communication with Bitwig Studio via OSC
 
 import logging
 import socket
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from pythonosc import udp_client
 
@@ -1060,7 +1060,10 @@ class BitwigOSCClient:
 
     # Workflow helper methods
     def browse_and_insert_device(
-        self, num_tabs: int = 0, num_filters: List[int] = None, num_results: int = 0
+        self,
+        num_tabs: int = 0,
+        num_filters: Optional[List[Tuple[int, int]]] = None,
+        num_results: int = 0,
     ) -> None:
         """Browse and insert a device using navigation commands
 
@@ -1097,7 +1100,7 @@ class BitwigOSCClient:
         self.commit_browser_selection()
 
     def browse_and_load_preset(
-        self, num_filters: List[int] = None, num_results: int = 0
+        self, num_filters: Optional[List[Tuple[int, int]]] = None, num_results: int = 0
     ) -> None:
         """Browse and load a preset using navigation commands
 

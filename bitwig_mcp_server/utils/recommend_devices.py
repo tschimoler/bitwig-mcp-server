@@ -9,6 +9,7 @@ import argparse
 import json
 import logging
 import sys
+from typing import Optional
 
 from bitwig_mcp_server.utils.device_recommender import BitwigDeviceRecommender
 
@@ -24,10 +25,10 @@ logger = logging.getLogger(__name__)
 
 def recommend_devices(
     task_description: str,
-    persistent_dir: str = None,
+    persistent_dir: Optional[str] = None,
     num_results: int = 5,
-    filter_category: str = None,
-    filter_type: str = None,
+    filter_category: Optional[str] = None,
+    filter_type: Optional[str] = None,
     format_output: str = "text",
 ) -> None:
     """Recommend devices based on a task description.
@@ -131,7 +132,7 @@ def recommend_devices(
             )
 
 
-def main():
+def main() -> None:
     """Main function to handle command-line arguments."""
     parser = argparse.ArgumentParser(
         description="Bitwig Device Recommender",

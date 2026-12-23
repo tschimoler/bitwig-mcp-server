@@ -9,6 +9,7 @@ from itertools import count
 from typing import Any, List
 
 from mcp.types import Resource
+from pydantic import AnyUrl
 
 from bitwig_mcp_server.osc.controller import BitwigOSCController
 from bitwig_mcp_server.settings import get_settings
@@ -25,153 +26,157 @@ def get_bitwig_resources() -> List[Resource]:
     """
     return [
         Resource(
-            uri="bitwig://transport",
+            uri=AnyUrl("bitwig://transport"),
             name="Transport Info",
             description="Current transport state (play/stop, tempo, etc.)",
             mimeType="text/plain",
         ),
         Resource(
-            uri="bitwig://tracks",
+            uri=AnyUrl("bitwig://tracks"),
             name="Tracks Info",
             description="Information about all tracks in the project",
             mimeType="text/plain",
         ),
         Resource(
-            uri="bitwig://track/{index}",
+            uri=AnyUrl("bitwig://track/{index}"),
             name="Track Details",
             description="Detailed information about a specific track",
             mimeType="text/plain",
         ),
         Resource(
-            uri="bitwig://track/{index}/sends",
+            uri=AnyUrl("bitwig://track/{index}/sends"),
             name="Track Sends",
             description="Send levels for a specific track",
             mimeType="text/plain",
         ),
         Resource(
-            uri="bitwig://devices",
+            uri=AnyUrl("bitwig://devices"),
             name="Devices Info",
             description="Information about active devices and parameters",
             mimeType="text/plain",
         ),
         Resource(
-            uri="bitwig://device/parameters",
+            uri=AnyUrl("bitwig://device/parameters"),
             name="Device Parameters",
             description="Parameters for the selected device",
             mimeType="text/plain",
         ),
         Resource(
-            uri="bitwig://device/{index}",
+            uri=AnyUrl("bitwig://device/{index}"),
             name="Device Details",
             description="Detailed information about a specific device by index",
             mimeType="text/plain",
         ),
         Resource(
-            uri="bitwig://device/{index}/parameters",
+            uri=AnyUrl("bitwig://device/{index}/parameters"),
             name="Device Parameters by Index",
             description="Parameters for a specific device by index",
             mimeType="text/plain",
         ),
         Resource(
-            uri="bitwig://device/siblings",
+            uri=AnyUrl("bitwig://device/siblings"),
             name="Device Siblings",
             description="List of sibling devices in the current device chain",
             mimeType="text/plain",
         ),
         Resource(
-            uri="bitwig://device/layers",
+            uri=AnyUrl("bitwig://device/layers"),
             name="Device Layers",
             description="List of layers in the current device",
             mimeType="text/plain",
         ),
         # Browser resources
         Resource(
-            uri="bitwig://browser/isActive",
+            uri=AnyUrl("bitwig://browser/isActive"),
             name="Browser Active Status",
             description="Whether the browser is currently active",
             mimeType="text/plain",
         ),
         Resource(
-            uri="bitwig://browser/tab",
+            uri=AnyUrl("bitwig://browser/tab"),
             name="Browser Tab",
             description="The name of the selected browser tab",
             mimeType="text/plain",
         ),
         Resource(
-            uri="bitwig://browser/filter/{filter_index}/wildcard",
+            uri=AnyUrl("bitwig://browser/filter/{filter_index}/wildcard"),
             name="Browser Filter Wildcard",
             description="The name of the wildcard for a specific filter (1-6)",
             mimeType="text/plain",
         ),
         Resource(
-            uri="bitwig://browser/filter/{filter_index}/exists",
+            uri=AnyUrl("bitwig://browser/filter/{filter_index}/exists"),
             name="Browser Filter Exists",
             description="Whether a specific filter exists (1-6)",
             mimeType="text/plain",
         ),
         Resource(
-            uri="bitwig://browser/filter/{filter_index}/name",
+            uri=AnyUrl("bitwig://browser/filter/{filter_index}/name"),
             name="Browser Filter Name",
             description="The name of a specific filter (1-6)",
             mimeType="text/plain",
         ),
         Resource(
-            uri="bitwig://browser/filter/{filter_index}/item/{item_index}/exists",
+            uri=AnyUrl(
+                "bitwig://browser/filter/{filter_index}/item/{item_index}/exists"
+            ),
             name="Browser Filter Item Exists",
             description="Whether a specific filter item exists (filter 1-6, item 1-16)",
             mimeType="text/plain",
         ),
         Resource(
-            uri="bitwig://browser/filter/{filter_index}/item/{item_index}/name",
+            uri=AnyUrl("bitwig://browser/filter/{filter_index}/item/{item_index}/name"),
             name="Browser Filter Item Name",
             description="The name of a specific filter item (filter 1-6, item 1-16)",
             mimeType="text/plain",
         ),
         Resource(
-            uri="bitwig://browser/filter/{filter_index}/item/{item_index}/hits",
+            uri=AnyUrl("bitwig://browser/filter/{filter_index}/item/{item_index}/hits"),
             name="Browser Filter Item Hits",
             description="The number of result hits for a specific filter item (filter 1-6, item 1-16)",
             mimeType="text/plain",
         ),
         Resource(
-            uri="bitwig://browser/filter/{filter_index}/item/{item_index}/isSelected",
+            uri=AnyUrl(
+                "bitwig://browser/filter/{filter_index}/item/{item_index}/isSelected"
+            ),
             name="Browser Filter Item Selected",
             description="Whether a specific filter item is selected (filter 1-6, item 1-16)",
             mimeType="text/plain",
         ),
         Resource(
-            uri="bitwig://browser/result/{result_index}/exists",
+            uri=AnyUrl("bitwig://browser/result/{result_index}/exists"),
             name="Browser Result Exists",
             description="Whether a specific result item exists (1-16)",
             mimeType="text/plain",
         ),
         Resource(
-            uri="bitwig://browser/result/{result_index}/name",
+            uri=AnyUrl("bitwig://browser/result/{result_index}/name"),
             name="Browser Result Name",
             description="The name of a specific result item (1-16)",
             mimeType="text/plain",
         ),
         Resource(
-            uri="bitwig://browser/result/{result_index}/isSelected",
+            uri=AnyUrl("bitwig://browser/result/{result_index}/isSelected"),
             name="Browser Result Selected",
             description="Whether a specific result item is selected (1-16)",
             mimeType="text/plain",
         ),
         # Aggregate resources for convenience
         Resource(
-            uri="bitwig://browser/filters",
+            uri=AnyUrl("bitwig://browser/filters"),
             name="Browser Filters",
             description="Information about all browser filters",
             mimeType="text/plain",
         ),
         Resource(
-            uri="bitwig://browser/filter/{filter_index}/items",
+            uri=AnyUrl("bitwig://browser/filter/{filter_index}/items"),
             name="Browser Filter Items",
             description="Information about all items in a specific filter (1-6)",
             mimeType="text/plain",
         ),
         Resource(
-            uri="bitwig://browser/results",
+            uri=AnyUrl("bitwig://browser/results"),
             name="Browser Results",
             description="Information about all browser results",
             mimeType="text/plain",
@@ -396,6 +401,9 @@ async def read_resource(controller: BitwigOSCController, uri: str) -> str:
 
         else:
             raise ValueError(f"Unknown resource URI: {uri}")
+
+        # A branch above matched the prefix but none of its forms
+        raise ValueError(f"Unknown resource URI: {uri}")
 
     except Exception as e:
         logger.exception(f"Error reading resource {uri}: {e}")

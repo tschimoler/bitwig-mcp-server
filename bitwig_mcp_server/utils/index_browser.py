@@ -18,6 +18,7 @@ import logging
 import os
 import sys
 import traceback
+from typing import Any, Dict, List, Optional
 
 from bitwig_mcp_server.utils.browser_indexer import BitwigBrowserIndexer, build_index
 
@@ -40,12 +41,12 @@ DEFAULT_DATA_DIR = os.path.join(
 
 async def perform_search(
     query: str,
-    persistent_dir: str = None,
+    persistent_dir: Optional[str] = None,
     num_results: int = 5,
-    filter_category: str = None,
-    filter_creator: str = None,
-    filter_type: str = None,
-):
+    filter_category: Optional[str] = None,
+    filter_creator: Optional[str] = None,
+    filter_type: Optional[str] = None,
+) -> List[Dict[str, Any]]:
     """Search the device index.
 
     Args:
@@ -70,17 +71,16 @@ async def perform_search(
         return []
 
     # Build filter options
-    filter_options = {}
+    filters: Dict[str, str] = {}
     if filter_category:
-        filter_options["category"] = filter_category
+        filters["category"] = filter_category
     if filter_creator:
-        filter_options["creator"] = filter_creator
+        filters["creator"] = filter_creator
     if filter_type:
-        filter_options["type"] = filter_type
+        filters["type"] = filter_type
 
     # Use None if no filters were specified
-    if not filter_options:
-        filter_options = None
+    filter_options = filters or None
 
     # Perform search
     results = indexer.search_devices(
@@ -90,7 +90,7 @@ async def perform_search(
     return results
 
 
-async def main():
+async def main() -> None:
     """Main function to handle command-line arguments."""
     parser = argparse.ArgumentParser(
         description="Bitwig Browser Indexer and Search Tool",

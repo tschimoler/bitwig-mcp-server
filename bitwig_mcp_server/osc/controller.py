@@ -304,7 +304,7 @@ class BitwigOSCController:
             response_address = address
 
         # Define the operation to retry
-        def _send_and_wait_operation():
+        def _send_and_wait_operation() -> Any:
             # Clear any previous messages with this address
             self.server.received_messages.pop(response_address, None)
 
