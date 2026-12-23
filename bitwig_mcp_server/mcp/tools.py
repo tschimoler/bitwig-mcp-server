@@ -3184,17 +3184,16 @@ async def _execute_tool(
             recommender = BitwigDeviceRecommender(persistent_dir=index_dir)
 
             # Build filter dictionary
-            filter_options = {}
+            filters: Dict[str, Any] = {}
             if category:
-                filter_options["category"] = category
+                filters["category"] = category
             if type_filter:
-                filter_options["type"] = type_filter
+                filters["type"] = type_filter
             if creator:
-                filter_options["creator"] = creator
+                filters["creator"] = creator
 
             # Use None if no filters
-            if not filter_options:
-                filter_options = None
+            filter_options = filters or None
 
             # Search for devices
             try:

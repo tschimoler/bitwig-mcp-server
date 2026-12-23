@@ -11,9 +11,9 @@ import asyncio
 import logging
 import os
 import sys
-from typing import Dict
+from typing import Dict, Optional
 
-import requests
+import requests  # type: ignore[import-untyped]  # no stubs installed
 from bs4 import BeautifulSoup
 
 from bitwig_mcp_server.utils.browser_indexer import BitwigBrowserIndexer
@@ -64,7 +64,7 @@ class DeviceDescriptionScraper:
 
             for link in device_links:
                 device_name = link.text.strip()
-                device_url = self.base_url + link["href"].replace("./", "")
+                device_url = self.base_url + str(link["href"]).replace("./", "")
 
                 logger.info(f"Scraping description for: {device_name}")
 
@@ -96,7 +96,7 @@ class DeviceDescriptionScraper:
         return descriptions
 
 
-async def enhance_index_with_descriptions(persistent_dir: str = None):
+async def enhance_index_with_descriptions(persistent_dir: Optional[str] = None) -> None:
     """Enhance the device index with descriptions from documentation.
 
     Args:
@@ -164,7 +164,7 @@ async def enhance_index_with_descriptions(persistent_dir: str = None):
     logger.info(f"Enhanced {updated_count} devices with descriptions")
 
 
-async def main():
+async def main() -> None:
     """Main function to handle command-line arguments."""
     parser = argparse.ArgumentParser(description="Bitwig Device Index Enhancement Tool")
 

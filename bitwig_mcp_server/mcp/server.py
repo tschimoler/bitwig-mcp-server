@@ -33,7 +33,9 @@ class BitwigMCPServer:
         self.settings = settings or Settings()
 
         # Create the MCP server
-        self.mcp_server = MCPServer(f"bitwig-mcp-server-{self.settings.app_name}")
+        self.mcp_server: MCPServer = MCPServer(
+            f"bitwig-mcp-server-{self.settings.app_name}"
+        )
 
         # Create the Bitwig OSC controller with settings
         self.controller = BitwigOSCController(

@@ -6,7 +6,7 @@ MCP prompt template implementations for Bitwig Studio integration.
 
 from typing import Optional
 
-from mcp.types import Prompt, PromptArgument, PromptMessage, TextContent, Role
+from mcp.types import Prompt, PromptArgument, PromptMessage, TextContent
 
 
 class BitwigPrompts:
@@ -73,7 +73,7 @@ class BitwigPrompts:
             num_tracks = arguments.get("num_tracks", "8")
             return [
                 PromptMessage(
-                    role=Role.USER,
+                    role="user",
                     content=TextContent(
                         type="text",
                         text=f"""I want to set up a new mixing session in Bitwig Studio.
@@ -95,7 +95,7 @@ Can you help me set this up step by step?""",
 
             return [
                 PromptMessage(
-                    role=Role.USER,
+                    role="user",
                     content=TextContent(
                         type="text",
                         text=f"""I need to create a template for a {track_type} track in Bitwig Studio for {genre} music.
@@ -117,7 +117,7 @@ Can you provide detailed step-by-step guidance?""",
 
             return [
                 PromptMessage(
-                    role=Role.USER,
+                    role="user",
                     content=TextContent(
                         type="text",
                         text=f"""I'm having issues with my {track_type} track in Bitwig Studio. The specific problem is that it sounds {problem}.

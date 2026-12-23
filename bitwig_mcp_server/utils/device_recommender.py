@@ -18,7 +18,7 @@ logger = logging.getLogger(__name__)
 class BitwigDeviceRecommender:
     """Recommends Bitwig devices based on natural language descriptions."""
 
-    def __init__(self, persistent_dir: str = None):
+    def __init__(self, persistent_dir: Optional[str] = None):
         """Initialize the device recommender.
 
         Args:
@@ -66,15 +66,14 @@ class BitwigDeviceRecommender:
             return []
 
         # Prepare filter options
-        filter_options = {}
+        filters: Dict[str, str] = {}
         if filter_category:
-            filter_options["category"] = filter_category
+            filters["category"] = filter_category
         if filter_type:
-            filter_options["type"] = filter_type
+            filters["type"] = filter_type
 
         # Use None if no filters were specified
-        if not filter_options:
-            filter_options = None
+        filter_options = filters or None
 
         try:
             # Search for devices matching the task description
