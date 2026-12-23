@@ -728,13 +728,6 @@ async def test_execute_tool_invalid_arguments():
             "Track 1 send 2 volume set to 127",
         ),
         (
-            "set_track_pan",
-            {"track_index": 1, "pan": 128},
-            "set_track_pan",
-            (1, 127),
-            "Track 1 pan set to 127",
-        ),
-        (
             "set_device_parameter",
             {"param_index": 1, "value": 128},
             "set_device_parameter",
@@ -761,7 +754,6 @@ async def test_execute_tool_clamps_128_to_127(
     [
         ("set_track_volume", {"track_index": 1, "volume": 129}),
         ("set_track_send_volume", {"track_index": 1, "send_index": 1, "volume": 129}),
-        ("set_track_pan", {"track_index": 1, "pan": 129}),
         ("set_device_parameter", {"param_index": 1, "value": 129}),
     ],
 )
@@ -1392,7 +1384,7 @@ async def test_execute_tool_get_track_info():
     controller.client.refresh.assert_not_called()
     text = result[0].text
     assert "Track: Bass" in text
-    assert "Pan: 64" in text
+    assert "Pan: centre (64)" in text
     assert "Record Armed: True" in text
     assert "Send 1: Reverb - Volume: 40, Enabled: True" in text
 
@@ -2264,3 +2256,116 @@ async def test_deactivate_track_unconfirmed_disarm(monkeypatch):
 
     assert "disarmed, so it wasn't deactivated" in result[0].text
     assert [c for c in calls if isinstance(c, int)] == [17, 17]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "pan, shown, value",
+    [
+        (-100, "L100", 0),
+        (-30, "L30", 45),
+        (0, "centre", 64),
+        (25, "R25", 80),
+        (100, "R100", 127),
+    ],
+)
+async def test_set_track_pan_takes_minus_100_to_100(pan, shown, value):
+    """set_track_pan converts -100..+100 to 0..127 and says where the pan landed."""
+    messages = {"/track/7/pan": 10}  # not already there, so a value is sent
+    controller = _controller_with_messages(messages)
+    controller.client.set_track_pan.side_effect = lambda i, v: messages.update(
+        {f"/track/{i}/pan": v}
+    )
+
+    result = await execute_tool(
+        controller, "set_track_pan", {"track_index": 7, "pan": pan}
+    )
+
+    controller.client.set_track_pan.assert_called_once_with(7, value)
+    assert result[0].text == f"Track 7 pan set to {shown}"
+
+
+@pytest.mark.asyncio
+async def test_set_track_pan_sends_nothing_when_already_there():
+    controller = _controller_with_messages({"/track/7/pan": 80})
+
+    result = await execute_tool(
+        controller, "set_track_pan", {"track_index": 7, "pan": 25}
+    )
+
+    controller.client.set_track_pan.assert_not_called()
+    assert result[0].text == "Track 7 pan set to R25"
+
+
+@pytest.mark.asyncio
+async def test_set_track_pan_reports_unconfirmed():
+    """Bitwig not confirming the pan is reported, not called a success."""
+    controller = _controller_with_messages({"/track/7/pan": 64})
+
+    result = await execute_tool(
+        controller, "set_track_pan", {"track_index": 7, "pan": 25}
+    )
+
+    controller.client.set_track_pan.assert_called_once_with(7, 80)
+    text = result[0].text
+    assert "pan R25 sent, but Bitwig did not confirm" in text
+    assert "Bitwig last reported 64" in text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "pan",
+    [
+        101,
+        -101,
+        128,
+        1000,
+        float("nan"),
+        float("inf"),
+        float("-inf"),
+        True,
+        False,
+        "25",
+        [25],
+    ],
+)
+async def test_set_track_pan_refuses_bad_pan(pan):
+    """Out-of-range and non-numeric pans are refused, and nothing is sent."""
+    controller = _controller_with_messages({"/track/7/pan": 64})
+
+    result = await execute_tool(
+        controller, "set_track_pan", {"track_index": 7, "pan": pan}
+    )
+
+    controller.client.set_track_pan.assert_not_called()
+    assert result[0].text.startswith("Error:")
+    assert "Invalid pan: must be a number from -100" in result[0].text
+
+
+@pytest.mark.asyncio
+async def test_set_track_pan_sends_when_one_step_away():
+    """A cached value one step from the target is not a match: 64 is still sent."""
+    messages = {"/track/7/pan": 65}
+    controller = _controller_with_messages(messages)
+    controller.client.set_track_pan.side_effect = lambda i, v: messages.update(
+        {f"/track/{i}/pan": v}
+    )
+
+    result = await execute_tool(
+        controller, "set_track_pan", {"track_index": 7, "pan": 0}
+    )
+
+    controller.client.set_track_pan.assert_called_once_with(7, 64)
+    assert result[0].text == "Track 7 pan set to centre"
+
+
+@pytest.mark.asyncio
+async def test_set_track_pan_sends_nothing_on_exact_match_at_centre():
+    controller = _controller_with_messages({"/track/7/pan": 64})
+
+    result = await execute_tool(
+        controller, "set_track_pan", {"track_index": 7, "pan": 0}
+    )
+
+    controller.client.set_track_pan.assert_not_called()
+    assert result[0].text == "Track 7 pan set to centre"

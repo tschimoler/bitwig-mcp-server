@@ -35,6 +35,13 @@ from bitwig_mcp_server.recipes import (
 )
 from bitwig_mcp_server.settings import Settings, get_settings
 from bitwig_mcp_server.utils.device_recommender import BitwigDeviceRecommender
+from bitwig_mcp_server.utils.pan import (
+    pan_reached,
+    pan_text,
+    pan_to_value,
+    pan_with_raw_text,
+    value_to_pan,
+)
 from bitwig_mcp_server.utils.volume import (
     db_to_value,
     format_db,
@@ -345,7 +352,7 @@ def get_bitwig_tools() -> List[Tool]:
         ),
         Tool(
             name="set_track_pan",
-            description="Set the pan of a track. Requires Bitwig Settings → Controllers → Takeover Mode = Immediate; in pickup modes Bitwig ignores the value.",
+            description="Set the pan of a track. −100 = full left, 0 = centre, +100 = full right. Requires Takeover Mode = Immediate.",
             inputSchema={
                 "type": "object",
                 "properties": {
@@ -355,7 +362,7 @@ def get_bitwig_tools() -> List[Tool]:
                     },
                     "pan": {
                         "type": "number",
-                        "description": "Pan value (0-127, where 64 is center)",
+                        "description": "Pan from -100 (full left) to +100 (full right), 0 is centre",
                     },
                 },
                 "required": ["track_index", "pan"],
@@ -1511,8 +1518,13 @@ def _read_fx_tracks(controller: BitwigOSCController) -> str:
             ("vu", "VU"),
         ):
             value = get(prefix + key)
-            if value is not None:
-                lines.append(f"  {label}: {bool(value) if key == 'mute' else value}")
+            if value is None:
+                continue
+            if key == "mute":
+                value = bool(value)
+            elif key == "pan":
+                value = pan_with_raw_text(value)
+            lines.append(f"  {label}: {value}")
         tracks.append("\n".join(lines))
     if not tracks:
         return "No FX tracks found"
@@ -2131,25 +2143,45 @@ async def _rename_applied(
     applied.done.append(f'renamed from "{applied.recipe.track}"{shown}')
 
 
-def _pan_to_value(pan: float) -> int:
-    """Turn a -100..+100 pan (0 centre) into DrivenByMoss's 0..127 (64 centre)."""
-    if pan < 0:
-        return round(64 + pan * 64 / 100)
-    return round(64 + pan * 63 / 100)
+def _pan_input(pan: Any) -> float:
+    """Check a -100..+100 pan (0 centre) from a tool call."""
+    if (
+        isinstance(pan, bool)
+        or not isinstance(pan, (int, float))
+        or not math.isfinite(pan)
+        or not -100 <= pan <= 100
+    ):
+        raise ValueError(
+            "Invalid pan: must be a number from -100 (full left) to +100 "
+            "(full right), where 0 is centre"
+        )
+    return float(pan)
 
 
-def _pan_text(pan: float) -> str:
-    """A recipe's pan as the report shows it: L30, R20 or centre."""
-    if pan == 0:
-        return "centre"
-    return f"{'L' if pan < 0 else 'R'}{abs(pan):g}"
+async def _set_track_pan(
+    controller: BitwigOSCController, track_index: int, pan: Any
+) -> str:
+    """Set a track's pan from -100..+100 and report the pan Bitwig shows afterwards."""
+    pan = _pan_input(pan)
+    value = pan_to_value(pan)
+    address = f"/track/{track_index}/pan"
+    # Whole steps, as Bitwig reports them: the pan the track is left at
+    shown = pan_text(value_to_pan(value))
 
-
-def _pan_reached(reported: Any, value: int) -> bool:
-    """Whether a reported 0..127 pan is within one step of the value sent."""
-    if not isinstance(reported, (int, float)) or isinstance(reported, bool):
-        return False
-    return abs(reported - value) <= 1
+    await _ensure_received(controller, address)
+    # Skipped only on an exact match, as in _apply_track: a value one step away
+    # must still be sent, or the reply would claim a pan Bitwig doesn't have.
+    # Confirmation accepts a step either way, as Bitwig may push nothing for so
+    # small a change.
+    if controller.server.get_message(address) != value:
+        controller.client.set_track_pan(track_index, value)
+    if await _wait_for_value(controller, address, lambda v: pan_reached(v, value)):
+        return f"Track {track_index} pan set to {shown}"
+    text = _unconfirmed_text(track_index, f"pan {shown}")
+    reported = controller.server.get_message(address)
+    if reported is not None:
+        text += f" Bitwig last reported {reported}."
+    return text
 
 
 async def _apply_track(
@@ -2197,21 +2229,21 @@ async def _apply_track(
 
     if recipe.pan is not None:
         try:
-            value = _pan_to_value(recipe.pan)
+            value = pan_to_value(recipe.pan)
             address = f"/track/{index}/pan"
             # Skipped only on an exact match. A value within a step confirms at once,
             # as Bitwig may push nothing for so small a change
             if controller.server.get_message(address) != value:
                 controller.client.set_track_pan(index, value)
             if await _wait_for_value(
-                controller, address, lambda v: _pan_reached(v, value)
+                controller, address, lambda v: pan_reached(v, value)
             ):
                 if recipe.pan != 0:
-                    applied.done.append(f"pan {_pan_text(recipe.pan)}")
+                    applied.done.append(f"pan {pan_text(recipe.pan)}")
             else:
                 reported = controller.server.get_message(address)
                 applied.problems.append(
-                    f"pan not confirmed: asked for {_pan_text(recipe.pan)}, "
+                    f"pan not confirmed: asked for {pan_text(recipe.pan)}, "
                     f"Bitwig last reported {reported}"
                 )
         except Exception as e:
@@ -2617,12 +2649,8 @@ async def _execute_tool(
             if not isinstance(track_index, int) or track_index < 1:
                 raise ValueError("Invalid track_index: must be a positive integer")
 
-            pan = _fader_value("pan", pan)
-
-            controller.client.set_track_pan(track_index, pan)
-            return [
-                TextContent(type="text", text=f"Track {track_index} pan set to {pan}")
-            ]
+            text = await _set_track_pan(controller, track_index, pan)
+            return [TextContent(type="text", text=text)]
 
         elif name == "toggle_track_mute":
             track_index = arguments.get("track_index")

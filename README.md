@@ -93,7 +93,7 @@ pushed value within `BITWIG_MCP_CONFIRM_TIMEOUT` seconds (default 10).
 ### Track Controls
 
 - **set_track_volume**: Set track volume in dB (`volume_db`, or `"-inf"` for silent) or as a raw fader value (`volume`, 0-127, about 101 = 0 dB, 127 = +6 dB); prefer `volume_db`
-- **set_track_pan**: Set track pan position (0-127)
+- **set_track_pan**: Set track pan (`pan`, -100 = full left, 0 = centre, +100 = full right)
 - **set_track_mute**: Mute, unmute, or toggle mute state for a track
 - **check_levels**: Report peak and average input levels (0-127 meter scale) on armed or
   chosen tracks

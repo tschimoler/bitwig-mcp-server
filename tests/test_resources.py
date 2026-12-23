@@ -252,7 +252,7 @@ def test_read_tracks_resource():
     assert "Tracks:" in result
     assert "Track 1: Track 1" in result
     assert "Volume: 64" in result
-    assert "Pan: 64" in result
+    assert "Pan: centre (64)" in result
     assert "Mute: False" in result
     assert "Solo: False" in result
     assert "Record Armed: True" in result
@@ -297,7 +297,7 @@ def test_read_track_resource():
     assert "Index: 1" in result
     assert "Type: Audio" in result
     assert "Volume: 64" in result
-    assert "Pan: 64" in result
+    assert "Pan: centre (64)" in result
     assert "Mute: False" in result
     assert "Solo: False" in result
     assert "Record Armed: True" in result
