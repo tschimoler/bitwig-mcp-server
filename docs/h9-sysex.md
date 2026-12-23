@@ -63,6 +63,8 @@ DUAL BIG WARM DI                                        preset name
   two unused values. Only knob 1's position is confirmed.
 - The checksum is the sum of every field on the four number lines (decimals truncated),
   mod `0x10000`, written **without leading zeros** (`C_a0a`). All 99 presets match.
+- The preset name is **cut to 16 characters**: the factory preset "DUAL BIG WARM
+  DIGITAL" reads as `DUAL BIG WARM DI`. Do not match presets by their full name.
 - The dump has no algorithm name. **No CC-per-knob assignment appears in it**; those
   are global system variables.
 
