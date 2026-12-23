@@ -109,6 +109,8 @@ class BitwigOSCServer:
         # for. DrivenByMoss only sends what differs from what it last sent there,
         # so this is the full state of the bank that is active now.
         self._track_wire: dict[str, Any] = {}
+        # The highest track slot in _track_wire, kept so reads don't scan it
+        self._bank_size: Optional[int] = None
         self._cache_lock = threading.Lock()  # handlers run on their own threads
         # time.monotonic() at which each address last arrived
         self.received_at: dict[str, float] = {}
@@ -153,6 +155,8 @@ class BitwigOSCServer:
                     self.show_bank(bool(value))
             elif address.startswith("/track/"):
                 self._track_wire[address] = value
+                if slot := _TRACK_EXISTS.fullmatch(address):
+                    self._bank_size = max(int(slot.group(1)), self._bank_size or 0)
                 address = self._cache_address(address)
 
             self.received_messages[address] = value
@@ -195,13 +199,7 @@ class BitwigOSCServer:
         Returns:
             The highest track slot reported, or None before any has been
         """
-        with self._cache_lock:
-            slots = [
-                int(match.group(1))
-                for address in self._track_wire
-                if (match := _TRACK_EXISTS.fullmatch(address))
-            ]
-        return max(slots, default=None)
+        return self._bank_size
 
     def _record_change(self, address: str) -> None:
         """Note the arrival of a non-continuous message"""
@@ -404,6 +402,8 @@ class BitwigOSCServer:
                 for address in list(cache):
                     if address.startswith(prefix) and address != TRACK_BANK_ADDRESS:
                         del cache[address]
+            if "/track/1/exists" not in self._track_wire:
+                self._bank_size = None
 
     def clear_messages(self) -> None:
         """Clear all stored messages"""
@@ -411,3 +411,4 @@ class BitwigOSCServer:
             self.received_messages.clear()
             self.received_at.clear()
             self._track_wire.clear()
+            self._bank_size = None

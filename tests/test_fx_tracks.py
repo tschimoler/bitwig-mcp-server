@@ -364,3 +364,13 @@ def test_reported_bank_size_counts_empty_slots():
         server._default_handler(f"/track/{i}/exists", int(i < 3))
 
     assert server.reported_bank_size() == 16
+
+    server.clear_prefix("/fxtrack/")
+    assert server.reported_bank_size() == 16
+    server.clear_prefix("/track/")
+    assert server.reported_bank_size() is None
+
+    server._default_handler("/track/8/exists", 0)
+    assert server.reported_bank_size() == 8
+    server.clear_messages()
+    assert server.reported_bank_size() is None
