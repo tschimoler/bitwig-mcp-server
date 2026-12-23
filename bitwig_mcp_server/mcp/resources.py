@@ -5,6 +5,7 @@ This module provides MCP resources for Bitwig Studio integration.
 """
 
 import logging
+from itertools import count
 from typing import Any, List
 
 from mcp.types import Resource
@@ -1458,3 +1459,182 @@ def _read_browser_result_selected_resource(
         f"/browser/result/{result_index}/isSelected"
     )
     return f"Result {result_index} Selected: {bool(result_selected)}"
+
+
+# Readers for the device and browser tools. The addresses are those of
+# DrivenByMoss 26.6.2: /device/ is the cursor device, and browser state is only
+# sent while the browser is open, so what is cached for a closed one is stale.
+
+_FILTER_COLUMNS = 7
+
+
+def _selected_track_text(controller: BitwigOSCController) -> str:
+    """The selected track's name, and its index if it is in the track bank."""
+    name = controller.server.get_message("/track/selected/name")
+    for i in range(1, track_bank_size(controller) + 1):
+        if controller.server.get_message(f"/track/{i}/exists") in (0, False):
+            continue
+        if controller.server.get_message(f"/track/{i}/selected"):
+            name = name or controller.server.get_message(f"/track/{i}/name")
+            return f"Track: {name} (track {i})"
+    if name:
+        return f"Track: {name} (not in the current track bank)"
+    return "Track: unknown"
+
+
+def _no_device_text(controller: BitwigOSCController) -> str:
+    return (
+        f"{_selected_track_text(controller)}\n"
+        "No device is selected: the track has no devices, or none of them is "
+        "selected. Call select_track first, then navigate_device if needed."
+    )
+
+
+def _siblings(controller: BitwigOSCController) -> List[tuple[int, Any, bool, bool]]:
+    """(slot, name, bypassed, selected) for each device in the sibling bank."""
+    get = controller.server.get_message
+    devices = []
+    # DrivenByMoss reports every slot of its bank page, filled or not
+    for i in count(1):
+        exists = get(f"/device/sibling/{i}/exists")
+        if exists is None:
+            break
+        if exists:
+            prefix = f"/device/sibling/{i}"
+            devices.append(
+                (
+                    i,
+                    get(f"{prefix}/name"),
+                    bool(get(f"{prefix}/bypass")),
+                    bool(get(f"{prefix}/selected")),
+                )
+            )
+    return devices
+
+
+def _read_selected_device(controller: BitwigOSCController) -> str:
+    """The cursor device and its current parameter page."""
+    get = controller.server.get_message
+    if not get("/device/exists"):
+        return _no_device_text(controller)
+
+    name = get("/device/name")
+    # The selected flag is relative to the bank page, so check the name agrees
+    slot = next(
+        (s for s, n, _, sel in _siblings(controller) if sel and n == name), None
+    )
+    result = [_selected_track_text(controller), f"Device: {name}"]
+    result.append(
+        f"Position in chain: slot {slot} of the current device bank page"
+        if slot
+        else "Position in chain: unknown"
+    )
+    result.append(f"Bypassed: {'yes' if get('/device/bypass') else 'no'}")
+    result.append(f"Window open: {'yes' if get('/device/window') else 'no'}")
+
+    pages = []
+    for i in count(1):
+        exists = get(f"/device/page/{i}/exists")
+        if exists is None:
+            break
+        if exists:
+            marker = " [selected]" if get(f"/device/page/{i}/selected") else ""
+            pages.append(f"{get(f'/device/page/{i}/name')}{marker}")
+    page = get("/device/page/selected/name")
+    result.append(f"Parameter page: {page or 'none'}")
+    if pages:
+        result.append(f"Pages: {', '.join(pages)}")
+
+    params = []
+    for i in count(1):
+        exists = get(f"/device/param/{i}/exists")
+        if exists is None:
+            break
+        if exists:
+            prefix = f"/device/param/{i}"
+            shown = get(f"{prefix}/valueStr")
+            params.append(
+                f"  {i}: {get(f'{prefix}/name')} = {shown or '?'} "
+                f"(raw {get(f'{prefix}/value')})"
+            )
+    result.append("Parameters:" if params else "Parameters: none on this page")
+    return "\n".join(result + params)
+
+
+def _read_device_chain(controller: BitwigOSCController) -> str:
+    """The devices beside the cursor device, and its layers."""
+    get = controller.server.get_message
+    devices = _siblings(controller)
+    if not get("/device/exists") or not devices:
+        return _no_device_text(controller)
+
+    name = get("/device/name")
+    result = [_selected_track_text(controller), "Devices, in chain order:"]
+    for slot, sibling, bypassed, selected in devices:
+        line = f"  {slot}: {sibling}"
+        if bypassed:
+            line += " (bypassed)"
+        if selected and sibling == name:
+            line += " [selected]"
+        result.append(line)
+    if not any(sel and n == name for _, n, _, sel in devices):
+        result.append(
+            f"Note: the selected device, {name}, is not marked in this bank page, "
+            "so the list may be for another part of the chain."
+        )
+    if get(f"/device/sibling/{devices[-1][0] + 1}/exists") is None:
+        result.append("Note: the bank page is full, so there may be more devices.")
+
+    layers = []
+    for i in count(1):
+        exists = get(f"/device/layer/{i}/exists")
+        if exists is None:
+            break
+        if exists:
+            line = f"  {i}: {get(f'/device/layer/{i}/name')}"
+            if get(f"/device/layer/{i}/activated") in (0, False):
+                line += " (deactivated)"
+            if get(f"/device/layer/{i}/selected"):
+                line += " [selected]"
+            layers.append(line)
+    if layers:
+        result.append(f"Layers of {name}:")
+    return "\n".join(result + layers)
+
+
+def _read_browser_state(controller: BitwigOSCController) -> str:
+    """Whether the browser is open, and if so its filters and results."""
+    get = controller.server.get_message
+    if not get("/browser/isActive"):
+        return "Browser: closed"
+
+    result = [
+        "Browser: open",
+        # DrivenByMoss sends the constant "Result" here, whichever tab is shown
+        "Tab: not reported by DrivenByMoss",
+        "Filters:",
+    ]
+    for i in range(1, _FILTER_COLUMNS + 1):
+        prefix = f"/browser/filter/{i}"
+        if not get(f"{prefix}/exists"):
+            continue
+        selected = next(
+            (
+                get(f"{prefix}/item/{j}/name")
+                for j in range(1, 17)
+                if get(f"{prefix}/item/{j}/exists")
+                and get(f"{prefix}/item/{j}/isSelected")
+            ),
+            None,
+        )
+        if selected is None:
+            wildcard = get(f"{prefix}/wildcard")
+            selected = f"no item marked selected (wildcard: {wildcard})"
+        result.append(f"  {i}: {get(f'{prefix}/name')}: {selected}")
+
+    result.append(_read_browser_results_resource(controller))
+    result.append(
+        "Results are the current page of up to 16; "
+        "DrivenByMoss does not report the page number."
+    )
+    return "\n".join(result)

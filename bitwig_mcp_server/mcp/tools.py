@@ -17,6 +17,9 @@ from mcp.types import TextContent, Tool
 
 from bitwig_mcp_server.macos import bring_bitwig_to_front
 from bitwig_mcp_server.mcp.resources import (
+    _read_browser_state,
+    _read_device_chain,
+    _read_selected_device,
     _read_track_resource,
     _read_track_sends_resource,
     _read_tracks_resource,
@@ -200,14 +203,18 @@ def get_bitwig_tools() -> List[Tool]:
             },
         ),
         Tool(
-            name="get_device_info",
-            description="Get detailed information about a specific device",
+            name="search_device_index",
+            description=(
+                "Look up a device by name in the offline device index. This does "
+                "not read Bitwig: for the device on the selected track, use "
+                "get_selected_device or list_device_chain."
+            ),
             inputSchema={
                 "type": "object",
                 "properties": {
                     "device_name": {
                         "type": "string",
-                        "description": "Name of the device to get information about",
+                        "description": "Name of the device to look up",
                     },
                 },
                 "required": ["device_name"],
@@ -459,7 +466,7 @@ def get_bitwig_tools() -> List[Tool]:
         ),
         Tool(
             name="select_track",
-            description="Select a track by index (needed before reading device resources for that track)",
+            description="Select a track by index (needed before get_selected_device or list_device_chain for that track)",
             inputSchema={
                 "type": "object",
                 "properties": {
@@ -788,6 +795,34 @@ def get_bitwig_tools() -> List[Tool]:
             },
         ),
         Tool(
+            name="get_selected_device",
+            description=(
+                "Read the device selected on the selected track: name, chain "
+                "position, bypass, window, and the current parameter page with "
+                "displayed values. Follows the selection in Bitwig: call "
+                "select_track (and navigate_device) first."
+            ),
+            inputSchema={"type": "object", "properties": {}},
+        ),
+        Tool(
+            name="list_device_chain",
+            description=(
+                "List the devices on the selected track in order, with the selected "
+                "one marked, bypass states, and its layers if it has any. Follows "
+                "the selection in Bitwig: call select_track first."
+            ),
+            inputSchema={"type": "object", "properties": {}},
+        ),
+        Tool(
+            name="get_browser_state",
+            description=(
+                "Read Bitwig's browser: whether it is open, each filter's selected "
+                "item and the current page of results. Open it first with "
+                "browse_insert_device or browse_device_presets."
+            ),
+            inputSchema={"type": "object", "properties": {}},
+        ),
+        Tool(
             name="set_device_parameter",
             description="Set value of a device parameter. Requires Bitwig Settings → Controllers → Takeover Mode = Immediate; in pickup modes Bitwig ignores the value.",
             inputSchema={
@@ -1054,12 +1089,23 @@ def get_bitwig_tools() -> List[Tool]:
 
 
 _STRAGGLER_DELAY = 0.05  # For messages still being handled on other threads
+_PUSH_QUIET = 0.15  # A gap this long ends the updates pushed after a change
+_PUSH_TIMEOUT = 2.0
+
+# Tools that read pushed state: the address that shows it has arrived, and reader
+_STATE_READERS = {
+    "get_selected_device": ("/device/exists", _read_selected_device),
+    "list_device_chain": ("/device/exists", _read_device_chain),
+    "get_browser_state": ("/browser/isActive", _read_browser_state),
+}
 
 
-def _incomplete_note(controller: BitwigOSCController) -> str:
+def _incomplete_note(
+    controller: BitwigOSCController, timeout: Optional[float] = None
+) -> str:
     """The note for a read that timed out, naming what Bitwig was still sending."""
     note = (
-        f"\n\nNote: Bitwig was still sending updates after {_QUIET_TIMEOUT:g}s; "
+        f"\n\nNote: Bitwig was still sending updates after {timeout or _QUIET_TIMEOUT:g}s; "
         "this may be incomplete. Call again to re-check."
     )
     busy = controller.server.recent_addresses()
@@ -1170,6 +1216,63 @@ def _unconfirmed_text(track_index: int, command: str) -> str:
         f"{timeout:g}s. It may still take effect, so check the track before "
         "retrying. The track may be inactive (e.g. in a deactivated group) or "
         "Bitwig is lagging."
+    )
+
+
+# ---- selection and browser
+
+
+async def _select_track(controller: BitwigOSCController, track_index: int) -> str:
+    """Select a track, and report whether Bitwig says the selection moved."""
+    moved = await _write(
+        controller,
+        f"/track/{track_index}/selected",
+        _is_flag(True),
+        lambda: controller.client.select_track(track_index),
+    )
+    get = controller.server.get_message
+    deactivated = get(f"/track/{track_index}/activated") in (0, False)
+    activate = "Activate it first with activate_track or apply_recipe."
+    if moved:
+        note = f" (it is deactivated. {activate})" if deactivated else ""
+        return f"Track {track_index} selected{note}"
+    if deactivated:
+        reason = f"it is deactivated. {activate}"
+    else:
+        timeout = get_settings().confirm_timeout
+        reason = f"Bitwig did not confirm within {timeout:g}s."
+    current = get("/track/selected/name")
+    where = f" The selection is on {current}." if current else ""
+    return f"Track {track_index} was not selected: {reason}{where}"
+
+
+async def _set_browser(
+    controller: BitwigOSCController, is_open: bool, send: Callable[[], None]
+) -> bool:
+    """Send a command that opens or closes the browser, and confirm it."""
+    address = "/browser/isActive"
+    await _ensure_received(controller, address)
+    send()
+    return await _wait_for_value(controller, address, _is_flag(is_open))
+
+
+async def _open_browser(
+    controller: BitwigOSCController, send: Callable[[], None], done: str
+) -> str:
+    await _ensure_received(controller, "/browser/isActive")
+    # An open browser would confirm at once, whatever the command did
+    if controller.server.get_message("/browser/isActive"):
+        return "The browser is already open, so nothing was sent. Use cancel_browser first."
+    if await _set_browser(controller, True, send):
+        return done
+    return _unconfirmed_browser_text("open")
+
+
+def _unconfirmed_browser_text(command: str) -> str:
+    timeout = get_settings().confirm_timeout
+    return (
+        f"Browser {command} sent, but Bitwig did not confirm within {timeout:g}s. "
+        "It may still take effect, so check get_browser_state before retrying."
     )
 
 
@@ -2314,6 +2417,31 @@ async def _apply_session(
     return _recipe_report(applied, failures, notes)
 
 
+async def _read_pushed_state(controller: BitwigOSCController, name: str) -> str:
+    """Answer a device or browser read from the cache.
+
+    The write tools for these don't wait, so let their updates finish arriving.
+    """
+    address, reader = _STATE_READERS[name]
+    settled = await _ensure_received(controller, address)
+    server = controller.server
+    if not await _wait_until(
+        controller,
+        lambda: time.monotonic() - server.last_state_change >= _PUSH_QUIET,
+        _PUSH_TIMEOUT,
+    ):
+        settled = False
+    if server.get_message(address) is None:
+        return (
+            "Bitwig has not reported this state. Check that Bitwig is running with "
+            "the DrivenByMoss OSC extension."
+        )
+    text = reader(controller)
+    if not settled:
+        text += _incomplete_note(controller, _PUSH_TIMEOUT)
+    return text
+
+
 async def execute_tool(
     controller: BitwigOSCController, name: str, arguments: Dict[str, Any]
 ) -> List[TextContent]:
@@ -2588,6 +2716,10 @@ async def _execute_tool(
                 text += _incomplete_note(controller)
             return [TextContent(type="text", text=text)]
 
+        elif name in _STATE_READERS:
+            text = await _read_pushed_state(controller, name)
+            return [TextContent(type="text", text=text)]
+
         elif name == "check_levels":
             text = await _check_levels(controller, arguments)
             return [TextContent(type="text", text=text)]
@@ -2601,8 +2733,8 @@ async def _execute_tool(
             if not isinstance(track_index, int) or track_index < 1:
                 raise ValueError("Invalid track_index: must be a positive integer")
 
-            controller.client.select_track(track_index)
-            return [TextContent(type="text", text=f"Track {track_index} selected")]
+            text = await _select_track(controller, track_index)
+            return [TextContent(type="text", text=text)]
 
         elif name == "delete_track":
             track_index = arguments.get("track_index")
@@ -2925,27 +3057,31 @@ async def _execute_tool(
             if position not in ["after", "before"]:
                 raise ValueError("Invalid position: must be 'after' or 'before'")
 
-            controller.client.browse_for_device(position)
-            return [
-                TextContent(
-                    type="text",
-                    text=f"Browser opened to insert device {position} selected device",
-                )
-            ]
+            text = await _open_browser(
+                controller,
+                lambda: controller.client.browse_for_device(position),
+                f"Browser opened to insert device {position} selected device",
+            )
+            return [TextContent(type="text", text=text)]
 
         elif name == "browse_device_presets":
-            controller.client.browse_for_preset()
-            return [
-                TextContent(type="text", text="Browser opened to browse device presets")
-            ]
+            text = await _open_browser(
+                controller,
+                controller.client.browse_for_preset,
+                "Browser opened to browse device presets",
+            )
+            return [TextContent(type="text", text=text)]
 
         elif name == "commit_browser_selection":
             controller.client.commit_browser_selection()
             return [TextContent(type="text", text="Browser selection committed")]
 
         elif name == "cancel_browser":
-            controller.client.cancel_browser()
-            return [TextContent(type="text", text="Browser session canceled")]
+            if await _set_browser(controller, False, controller.client.cancel_browser):
+                text = "Browser session canceled"
+            else:
+                text = _unconfirmed_browser_text("cancel")
+            return [TextContent(type="text", text=text)]
 
         elif name == "navigate_browser_tab":
             direction = arguments.get("direction")
@@ -3344,7 +3480,7 @@ async def _execute_tool(
                     )
                 ]
 
-        elif name == "get_device_info":
+        elif name == "search_device_index":
             device_name = arguments.get("device_name")
             if not device_name:
                 raise ValueError("Missing required argument: device_name")

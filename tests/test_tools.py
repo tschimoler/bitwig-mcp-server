@@ -57,6 +57,8 @@ def test_get_bitwig_tools():
         "next_live_loop_take",
         "set_device_parameter",
         # Device tools
+        "get_selected_device",
+        "list_device_chain",
         "toggle_device_bypass",
         "select_device_sibling",
         "navigate_device",
@@ -87,7 +89,8 @@ def test_get_bitwig_tools():
         "search_device_browser",
         "recommend_devices",
         "get_device_categories",
-        "get_device_info",
+        "search_device_index",
+        "get_browser_state",
     }
 
     # Verify that all expected tools are present
@@ -374,10 +377,37 @@ async def test_execute_tool_set_track_solo():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "activated, expected",
+    [
+        (1, "was not selected: Bitwig did not confirm"),
+        (0, "was not selected: it is deactivated. Activate it first"),
+    ],
+)
+async def test_execute_tool_select_track_that_does_not_move(activated, expected):
+    controller = _controller_with_messages(
+        {
+            "/track/1/selected": 0,
+            "/track/1/activated": activated,
+            "/track/selected/name": "Chompi FX",
+        }
+    )
+
+    result = await execute_tool(controller, "select_track", {"track_index": 1})
+
+    controller.client.select_track.assert_called_once_with(1)
+    assert f"Track 1 {expected}" in result[0].text
+    assert "The selection is on Chompi FX." in result[0].text
+
+
+@pytest.mark.asyncio
 async def test_execute_tool_select_track():
     """Test execute_tool with select_track tool."""
-    controller = MagicMock()
-    controller.client = MagicMock()
+    state = {"/track/3/selected": 0}
+    controller = _controller_with_messages(state)
+    controller.client.select_track.side_effect = lambda i: state.update(
+        {f"/track/{i}/selected": 1}
+    )
 
     result = await execute_tool(controller, "select_track", {"track_index": 3})
     controller.client.select_track.assert_called_once_with(3)
@@ -893,12 +923,55 @@ async def test_execute_tool_toggle_device_window():
 # Browser tool tests
 
 
+def _browser_controller(responds=True):
+    """A closed browser that opens and closes as told, unless it doesn't respond."""
+    state = {"/browser/isActive": 0}
+    controller = _controller_with_messages(state)
+    if responds:
+
+        def set_open(is_open):
+            return lambda *_: state.update({"/browser/isActive": is_open})
+
+        controller.client.browse_for_device.side_effect = set_open(1)
+        controller.client.browse_for_preset.side_effect = set_open(1)
+        controller.client.cancel_browser.side_effect = set_open(0)
+    return controller, state
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "tool, is_open, command",
+    [
+        ("browse_insert_device", 0, "open"),
+        ("browse_device_presets", 0, "open"),
+        ("cancel_browser", 1, "cancel"),
+    ],
+)
+async def test_browser_write_not_confirmed(tool, is_open, command):
+    controller, state = _browser_controller(responds=False)
+    state["/browser/isActive"] = is_open
+
+    result = await execute_tool(controller, tool, {})
+
+    assert f"Browser {command} sent, but Bitwig did not confirm" in result[0].text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("tool", ["browse_insert_device", "browse_device_presets"])
+async def test_browse_when_already_open(tool):
+    controller, state = _browser_controller()
+    state["/browser/isActive"] = 1
+
+    result = await execute_tool(controller, tool, {})
+
+    assert "already open" in result[0].text
+    assert not controller.client.method_calls
+
+
 @pytest.mark.asyncio
 async def test_execute_tool_browse_insert_device():
     """Test execute_tool with browse_insert_device tool."""
-    # Create a mock controller
-    controller = MagicMock()
-    controller.client.browse_for_device = MagicMock()
+    controller, state = _browser_controller()
 
     # Test with default position ("after")
     result = await execute_tool(controller, "browse_insert_device", {})
@@ -907,6 +980,7 @@ async def test_execute_tool_browse_insert_device():
 
     # Test with explicit position
     controller.client.browse_for_device.reset_mock()
+    state["/browser/isActive"] = 0
     result = await execute_tool(
         controller, "browse_insert_device", {"position": "before"}
     )
@@ -924,9 +998,7 @@ async def test_execute_tool_browse_insert_device():
 @pytest.mark.asyncio
 async def test_execute_tool_browse_device_presets():
     """Test execute_tool with browse_device_presets tool."""
-    # Create a mock controller
-    controller = MagicMock()
-    controller.client.browse_for_preset = MagicMock()
+    controller, _ = _browser_controller()
 
     # Execute the tool
     result = await execute_tool(controller, "browse_device_presets", {})
@@ -941,8 +1013,8 @@ async def test_execute_tool_browse_device_presets():
 @pytest.mark.asyncio
 async def test_execute_tool_browser_operations():
     """Test execute_tool with browser operation tools."""
-    # Create a mock controller
-    controller = MagicMock()
+    controller, state = _browser_controller()
+    state["/browser/isActive"] = 1
 
     # Test commit_browser_selection
     controller.client.commit_browser_selection = MagicMock()
@@ -951,7 +1023,6 @@ async def test_execute_tool_browser_operations():
     assert "Browser selection committed" in result[0].text
 
     # Test cancel_browser
-    controller.client.cancel_browser = MagicMock()
     result = await execute_tool(controller, "cancel_browser", {})
     controller.client.cancel_browser.assert_called_once()
     assert "Browser session canceled" in result[0].text
