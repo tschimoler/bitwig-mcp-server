@@ -73,7 +73,7 @@ class Defaults(_Model):
 
     arm: bool = False
     volume_db: Optional[VolumeDb] = None  # None leaves the track's volume alone
-    pan: Optional[Pan] = None  # None means centre (0)
+    pan: Optional[Pan] = None  # None leaves the track's pan alone; 0 is centre
     sends: Dict[str, SendDb] = Field(default_factory=dict)
 
 
@@ -107,14 +107,9 @@ class ResolvedRecipe(_Model):
     kind: str
     arm: bool
     volume_db: Optional[float]
-    pan: float
+    pan: Optional[float]
     sends: Dict[str, float]
     label: Optional[str] = None
-
-
-def _first_set(*values: Optional[float]) -> float:
-    """Return the first value that isn't None, so an explicit 0 still wins."""
-    return next(v for v in values if v is not None)
 
 
 class Recipes(_Model):
@@ -161,7 +156,7 @@ class Recipes(_Model):
                 if instrument.volume_db is None
                 else instrument.volume_db
             ),
-            pan=_first_set(instrument.pan, defaults.pan, 0.0),
+            pan=defaults.pan if instrument.pan is None else instrument.pan,
             sends=dict(sends),
             label=label,
         )
@@ -291,7 +286,7 @@ def describe_recipes(recipes: Recipes) -> str:
             "unchanged" if resolved.volume_db is None else f"{resolved.volume_db:g} dB"
         )
         pan = ""
-        if resolved.pan != 0:
+        if resolved.pan:
             side = "left" if resolved.pan < 0 else "right"
             pan = f", pan {abs(resolved.pan):g} {side}"
         slots = (
