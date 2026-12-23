@@ -36,6 +36,8 @@ def _bitwig():
                 f"/track/{i}/activated": 0,
                 f"/track/{i}/send/1/name": "Chompi FX",
                 f"/track/{i}/send/2/name": "H9",
+                f"/track/{i}/send/1/activated": 0,
+                f"/track/{i}/send/2/activated": 0,
             }
         )
     state[f"/track/{len(TRACKS) + 1}/exists"] = 0
@@ -60,12 +62,12 @@ def _bitwig():
     client.set_track_volume.side_effect = lambda i, v: state.update(
         {f"/track/{i}/volumeStr": _db_text(v)}
     )
+    client.set_track_pan.side_effect = lambda i, v: state.update({f"/track/{i}/pan": v})
 
-    # As DrivenByMoss does it: "enabled" toggles, and a new level enables the send
-    def toggle_send(i, m, on):
+    # As DrivenByMoss does it: "activated" toggles, and a new level enables the send
+    def toggle_send(i, m):
         key = f"/track/{i}/send/{m}/activated"
-        if on:
-            state[key] = int(not state.get(key))
+        state[key] = int(not state.get(key))
 
     def set_send(i, m, v):
         prefix = f"/track/{i}/send/{m}"
@@ -73,7 +75,7 @@ def _bitwig():
             state[f"{prefix}/activated"] = 1
         state[f"{prefix}/volumeStr"] = _db_text(v, send=True)
 
-    client.set_track_send_enabled.side_effect = toggle_send
+    client.toggle_track_send_enabled.side_effect = toggle_send
     client.set_track_send_volume.side_effect = set_send
     client.set_track_record_arm.side_effect = lambda i, on: state.update(
         {f"/track/{i}/recarm": int(on)}
@@ -126,7 +128,7 @@ async def test_apply_recipe_finds_track_by_name_and_sets_it_up(activate):
         2, 2, send_db_to_value(-18)
     )
     # The level write enabled it, so no toggle that would switch it off again
-    controller.client.set_track_send_enabled.assert_not_called()
+    controller.client.toggle_track_send_enabled.assert_not_called()
     assert state["/track/2/send/2/activated"] == 1
     assert state["/track/2/recarm"] == 1
     assert '2 "NUSS": active, volume -6.' in text
@@ -146,7 +148,7 @@ async def test_apply_recipe_send_already_at_its_level_ends_up_enabled(enabled, t
     text = await _run(controller, "apply_recipe", name="nuss")
 
     assert state["/track/2/send/2/activated"] == 1
-    assert controller.client.set_track_send_enabled.call_count == toggles
+    assert controller.client.toggle_track_send_enabled.call_count == toggles
     assert "Failed" not in text
 
 
@@ -586,3 +588,101 @@ async def test_rename_comes_after_volume_and_sends():
         "set_track_send_volume",
         "rename_track",
     ]
+
+
+def _recipes_with_pan(pan, default=0):
+    """The example recipes, with nuss's pan and the default pan set as given."""
+    recipes = load_recipes(EXAMPLE)
+    recipes.instruments["nuss"].pan = pan
+    recipes.defaults.pan = default
+    return recipes
+
+
+def _nuss_line(text):
+    return next(line for line in text.splitlines() if line.startswith('2 "NUSS"'))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "pan, value",
+    [(-100, 0), (0, 64), (100, 127), (-30, 45)],
+)
+async def test_apply_recipe_sends_pan_as_0_to_127(pan, value):
+    controller, state = _bitwig()
+
+    with patch(f"{TOOLS}.load_recipes", return_value=_recipes_with_pan(pan)):
+        text = await _run(controller, "apply_recipe", name="nuss")
+
+    controller.client.set_track_pan.assert_called_once_with(2, value)
+    assert state["/track/2/pan"] == value
+    assert "Failed" not in text
+
+
+@pytest.mark.asyncio
+async def test_apply_recipe_leaves_pan_alone_when_no_recipe_sets_it():
+    controller, _ = _bitwig()
+
+    with patch(f"{TOOLS}.load_recipes", return_value=_recipes_with_pan(None, None)):
+        text = await _run(controller, "apply_recipe", name="nuss")
+
+    controller.client.set_track_pan.assert_not_called()
+    assert "pan" not in _nuss_line(text)
+    assert "Failed" not in text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("pan, shown", [(-30, "pan L30"), (20, "pan R20")])
+async def test_apply_recipe_reports_pan_off_centre(pan, shown):
+    controller, _ = _bitwig()
+
+    with patch(f"{TOOLS}.load_recipes", return_value=_recipes_with_pan(pan)):
+        text = await _run(controller, "apply_recipe", name="nuss")
+
+    assert f"{shown}," in _nuss_line(text)
+    assert "Failed" not in text
+
+
+@pytest.mark.asyncio
+async def test_apply_recipe_reports_nothing_for_centre_pan():
+    controller, _ = _bitwig()
+
+    with patch(f"{TOOLS}.load_recipes", return_value=_recipes_with_pan(0)):
+        text = await _run(controller, "apply_recipe", name="nuss")
+
+    controller.client.set_track_pan.assert_called_once_with(2, 64)
+    assert "pan" not in _nuss_line(text)
+    assert "Failed" not in text
+
+
+@pytest.mark.asyncio
+async def test_apply_recipe_reports_unconfirmed_pan_and_carries_on():
+    controller, state = _bitwig()
+    # Bitwig takes the write but reports a different position
+    controller.client.set_track_pan.side_effect = lambda i, v: state.update(
+        {f"/track/{i}/pan": 10}
+    )
+
+    with patch(f"{TOOLS}.load_recipes", return_value=_recipes_with_pan(-30)):
+        text = await _run(controller, "apply_recipe", name="nuss")
+
+    assert "pan not confirmed: asked for L30, Bitwig last reported 10" in text
+    assert "pan L30" not in _nuss_line(text)
+    # The steps after pan still ran
+    controller.client.set_track_send_volume.assert_called_once_with(
+        2, 2, send_db_to_value(-18)
+    )
+    assert state["/track/2/recarm"] == 1
+    assert "armed" in _nuss_line(text)
+
+
+@pytest.mark.asyncio
+async def test_apply_recipe_pan_error_is_reported_and_carries_on():
+    controller, state = _bitwig()
+    controller.client.set_track_pan.side_effect = RuntimeError("OSC send failed")
+
+    with patch(f"{TOOLS}.load_recipes", return_value=_recipes_with_pan(-30)):
+        text = await _run(controller, "apply_recipe", name="nuss")
+
+    assert "pan: OSC send failed" in text
+    controller.client.set_track_send_volume.assert_called_once()
+    assert state["/track/2/recarm"] == 1

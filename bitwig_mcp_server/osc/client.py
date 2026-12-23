@@ -271,15 +271,14 @@ class BitwigOSCClient:
 
         self.send(f"/track/{track_index}/send/{send_index}/volume", float(volume))
 
-    def set_track_send_enabled(
-        self, track_index: int, send_index: int, enabled: bool
-    ) -> None:
-        """Set track send enabled state
+    def toggle_track_send_enabled(self, track_index: int, send_index: int) -> None:
+        """Flip a track send between enabled and disabled
+
+        DrivenByMoss has no way to set the state: it toggles on 1 and ignores 0.
 
         Args:
             track_index: Track index (1-based)
             send_index: Send index (1-based)
-            enabled: True to enable the send, False to disable
 
         Raises:
             InvalidParameterError: If parameters are invalid
@@ -303,12 +302,7 @@ class BitwigOSCClient:
                 "send_index", send_index, "must be at least 1 (1-based indexing)"
             )
 
-        if not isinstance(enabled, bool):
-            raise InvalidParameterError("enabled", enabled, "must be a boolean")
-
-        self.send(
-            f"/track/{track_index}/send/{send_index}/activated", 1 if enabled else 0
-        )
+        self.send(f"/track/{track_index}/send/{send_index}/activated", 1)
 
     def set_track_pan(self, track_index: int, pan: float) -> None:
         """Set track pan
