@@ -1,7 +1,8 @@
 # Eventide H9 SysEx (PRU-34)
 
 **Status: draft.** Reading is confirmed on Tom's H9 (software 5.9.1, DIN MIDI through
-port 5 of the micro lite, 2026-12-23); writing is not tested. Claims are labelled by source:
+port 5 of the micro lite, 2026-12-23); Setting system variables and selecting presets work;
+writing knob values is not tested. Claims are labelled by source:
 
 - **Eventide**: [MIDI Sysex Messages for the Eventide Factor series pedals][spec],
   V1.1, 11 January 2018. Written for the Factor pedals; mentions the H9 in places.
@@ -84,23 +85,53 @@ Key = type base + offset, sent as ASCII hex: booleans `100`, bytes `200`, words 
 The request is `3B "<key>"`; the reply `2E "<key> <value>"` has the key in hex and the
 value in **decimal**.
 
-| Key           | Meaning                                    | Tom's H9              |
-| ------------- | ------------------------------------------ | --------------------- |
-| `10B`         | transmit CC on knob changes                | 0 (off)               |
-| `10C`         | transmit program change                    | 0 (off)               |
-| `112`         | send MIDI clock                            | 1                     |
-| `203` / `208` | MIDI receive / transmit channel            | 17 (undocumented) / 0 |
-| `204`         | SysEx ID                                   | 0                     |
-| `212`-`215`   | MIDI source for knobs 1-4 (`5 + n` = CC n) | CC 28, 29, 30, 31     |
-| `216`-`21B`   | MIDI source for knobs 5-10                 | CC 27 down to 22      |
-| `301` / `302` | mix knob / tempo x 100                     | 24224 / 12000         |
+| Key           | Meaning                                   | Tom's H9              |
+| ------------- | ----------------------------------------- | --------------------- |
+| `10B`         | transmit CC on knob changes               | 0 (off)               |
+| `10C`         | transmit program change                   | 0 (off)               |
+| `112`         | send MIDI clock                           | 1                     |
+| `203` / `208` | MIDI receive / transmit channel           | 17 (undocumented) / 0 |
+| `204`         | SysEx ID                                  | 0                     |
+| `212`-`21B`   | MIDI source for knobs, Eventide numbering | see below             |
+| `301` / `302` | mix knob / tempo x 100                    | 24224 / 12000         |
 
-## Unprompted messages (Captured)
+## Knob numbering and CCs
 
-With `10B` and `10C` off, the pedal sent **nothing** (MIDI clock aside, which the
-script filters) while knob 1 was turned, presets and algorithms were changed, the
-bypass switch was pressed and a knob was changed in H9 Control. A state service must
-either poll with `4E` or turn these settings on. What it sends with them on is untested.
+There are two numberings. Eventide's (the system variables) starts at the bottom left
+knob of a Factor pedal. H9 Control's starts at Mix, which is "knob 1" below. In H9
+numbering the pedal's current map is simply **knob k = CC 21 + k** (knob 1 = CC 22 to
+knob 10 = CC 31).
+
+| H9 knob         | 1   | 2   | 3   | 4   | 5   | 6   | 7   | 8   | 9   | 10  |
+| --------------- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| CC              | 22  | 23  | 24  | 25  | 26  | 27  | 28  | 29  | 30  | 31  |
+| system variable | 21B | 21A | 219 | 218 | 217 | 216 | 212 | 213 | 214 | 215 |
+
+Turning knob 1 (Mix) sent CC 22, and the other rows follow from the variables' values.
+The dump's first hex line is in Eventide order, which is the same as the Community
+"7 8 9 10 6 5 4 3 2 1" in H9 numbering.
+
+## What the pedal sends on its own (Captured)
+
+- With `10B` and `10C` off: **nothing** (MIDI clock aside) for knob turns, preset and
+  algorithm changes, the bypass switch and a knob change in H9 Control.
+- With both on: turning knob 1 sent `B0 16 <value>` (CC 22, channel 1), many times a
+  second. **No program change or SysEx** was seen for the other actions (next preset
+  on the pedal, a different algorithm, bypass, a change from H9 Control), although
+  the preset did change. Why `10C` produced no program change is unknown.
+
+So a state service cannot rely on being told about preset changes: it has to **poll**
+with `4E`. A reply took 193-330 ms (median 211 ms, 25 samples, 234-270 bytes).
+
+## Selecting presets (Captured)
+
+- A program change selects a preset: program 1 on **channel 16** loaded preset 2, and
+  program 0 then loaded preset 1. Channels 1-15 did nothing, so variable `203` = 17
+  appears to mean channel 16.
+- Loading a preset **discards the unsaved sound** in the pedal. A tool that selects
+  presets should read and keep the current dump first.
+- The `preset` number in a dump does not mean the dump equals that stored preset: an
+  unsaved sound reported slot 1, whose stored preset is different.
 
 ## Setting values at full resolution
 
@@ -112,11 +143,11 @@ either poll with `4E` or turn these settings on. What it sends with them on is u
 
 ## Still to confirm on the pedal
 
-1. What the pedal sends unprompted with `10B` and `10C` on.
-2. A knob set by writing the dump back: resolution, audible effect, whether the
+1. A knob set by writing the dump back: resolution, audible effect, whether the
    stored preset changes, and whether the pedal reads the hex or the decimal value.
-3. Selecting a preset by program change (added to the epic on 2026-12-22).
-4. The positions of knobs 2-10 and of the expression value.
+   **Held back by Tom.**
+2. The dump positions of knobs 2-10 (inferred above) and of the expression value.
+3. Whether any setting makes the pedal announce preset changes.
 
 `scripts/h9_sysex.py` runs each of these; its docstring lists the commands. Captures
 go to `data/h9_captures/`.

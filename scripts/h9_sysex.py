@@ -4,7 +4,7 @@
 # ///
 """Capture and probe the Eventide H9's SysEx (PRU-34 spike).
 
-Every command except `poke` only reads from the pedal. Each run appends everything
+`pc`, `put` and `poke` change the pedal; the other commands only read from it. Each run appends everything
 sent and received to a JSONL file in --out-dir.
 
     uv run scripts/h9_sysex.py ports
@@ -13,6 +13,8 @@ sent and received to a JSONL file in --out-dir.
     uv run scripts/h9_sysex.py value 302           # system variable (302 = tempo * 100)
     uv run scripts/h9_sysex.py backup              # all stored presets, then system variables
     uv run scripts/h9_sysex.py listen --seconds 60 # act on the pedal while this runs
+    uv run scripts/h9_sysex.py pc 2                # CHANGE: send program change for preset 2
+    uv run scripts/h9_sysex.py put 10B 1           # CHANGE: set a system variable (hex)
     uv run scripts/h9_sysex.py poke 1 0x1234       # WRITE: set knob 1 via a modified dump
 
 The port defaults to the first one with "H9" in its name. For DIN through an
@@ -31,6 +33,7 @@ HEADER = [0xF0, 0x1C, 0x70]
 
 PROGRAM_DUMP = 0x4F
 VALUE_WANT = 0x3B
+VALUE_PUT = 0x2D
 VALUE_DUMP = 0x2E
 PRESETS_WANT = 0x48
 PRESETS_DUMP = 0x49
@@ -193,7 +196,17 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument(
         "command",
-        choices=["ports", "identity", "program", "value", "backup", "listen", "poke"],
+        choices=[
+            "ports",
+            "identity",
+            "program",
+            "value",
+            "backup",
+            "listen",
+            "pc",
+            "put",
+            "poke",
+        ],
     )
     parser.add_argument("args", nargs="*")
     parser.add_argument("--in", dest="in_name", default="H9")
@@ -209,7 +222,7 @@ def main() -> None:
         print("out:", rtmidi.MidiOut().get_ports())
         return
 
-    expected = {"value": 1, "poke": 2}.get(options.command, 0)
+    expected = {"value": 1, "pc": 1, "put": 2, "poke": 2}.get(options.command, 0)
     if len(options.args) != expected:
         parser.error(f"{options.command} takes {expected} argument(s)")
 
@@ -226,6 +239,14 @@ def main() -> None:
     elif options.command == "value":
         key = f"{int(options.args[0], 16):X}".encode("ascii")
         print(pedal.request(build(VALUE_WANT, key), VALUE_DUMP).decode("ascii"))
+    elif options.command == "pc":
+        # Assumes receive channel 1 and the default map (preset N = program N - 1).
+        pedal.send([0xC0, int(options.args[0]) - 1])
+        time.sleep(0.5)
+        program(pedal)
+    elif options.command == "put":
+        payload = " ".join(f"{int(arg, 16):X}" for arg in options.args).encode("ascii")
+        print(pedal.request(build(VALUE_PUT, payload), VALUE_DUMP).decode("ascii"))
     elif options.command == "backup":
         backup(pedal)
     elif options.command == "listen":
