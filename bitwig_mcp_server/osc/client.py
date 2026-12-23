@@ -139,7 +139,10 @@ class BitwigOSCClient:
         self.send("/stop", 1)
 
     def record(self) -> None:
-        """Start recording in the arranger
+        """Toggle arranger record
+
+        DrivenByMoss ignores the value, so sending this while record is on turns
+        it off. It does not start the transport.
 
         Raises:
             ConnectionError: If unable to send the command

@@ -34,6 +34,9 @@ def _bitwig():
                 f"/track/{i}/name": name,
                 f"/track/{i}/recarm": 0,
                 f"/track/{i}/activated": 0,
+                f"/track/{i}/volumeStr": "0.0 dB",
+                f"/track/{i}/send/1/volumeStr": "-Inf dB",
+                f"/track/{i}/send/2/volumeStr": "-Inf dB",
                 f"/track/{i}/send/1/name": "Chompi FX",
                 f"/track/{i}/send/2/name": "H9",
                 f"/track/{i}/send/1/activated": 0,
@@ -50,7 +53,9 @@ def _bitwig():
     server.get_message.side_effect = state.get
     server.wait_until.return_value = True
     server.wait_for_quiet.return_value = True
-    server.wait_for_address.return_value = True
+    server.wait_for_value.side_effect = lambda address, predicate, _: predicate(
+        state.get(address)
+    )
     server.received_since.return_value = False
     server.recent_addresses.return_value = []
 
@@ -135,6 +140,32 @@ async def test_apply_recipe_finds_track_by_name_and_sets_it_up(activate):
     assert "armed" in text
     assert "Failed" not in text
     controller.client.run_action.assert_not_called()
+    controller.client.refresh.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_late_send_enable_is_not_toggled_off_again():
+    """The level write enables the send, but that can be pushed after the level."""
+    controller, state = _bitwig()
+    pending = {}
+
+    def set_send(i, m, v):
+        state[f"/track/{i}/send/{m}/volumeStr"] = _db_text(v, send=True)
+        pending[f"/track/{i}/send/{m}/activated"] = 1
+
+    def wait_for_value(address, predicate, timeout):
+        if address in pending:
+            state[address] = pending.pop(address)
+        return predicate(state.get(address))
+
+    controller.client.set_track_send_volume.side_effect = set_send
+    controller.server.wait_for_value.side_effect = wait_for_value
+
+    text = await _run(controller, "apply_recipe", name="nuss")
+
+    controller.client.toggle_track_send_enabled.assert_not_called()
+    assert state["/track/2/send/2/activated"] == 1
+    assert "Failed" not in text
 
 
 @pytest.mark.asyncio
@@ -343,20 +374,20 @@ async def test_new_project_waits_for_tracks_before_activating(activate):
     names = {
         k: state.pop(k) for k in list(state) if k.endswith("/name") and "send" not in k
     }
-    refreshes = []
+    polls = []
 
-    def refresh():
-        refreshes.append(activate.await_count)
-        if len(refreshes) == 4:  # the template's tracks arrive late
+    async def sleep(seconds):
+        polls.append(activate.await_count)
+        if len(polls) == 4:  # the template's tracks are pushed late
             state.update(names)
 
-    controller.client.refresh.side_effect = refresh
+    with patch(f"{TOOLS}.asyncio.sleep", side_effect=sleep):
+        text = await _new_session(controller, ready_timeout=5)
 
-    text = await _new_session(controller, ready_timeout=5)
-
-    assert refreshes[:4] == [0, 0, 0, 0]
+    assert polls[:4] == [0, 0, 0, 0]
     assert activate.await_count == 3
     assert "Failed" not in text
+    controller.client.refresh.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -397,23 +428,15 @@ async def test_new_project_goes_ahead_without_a_track_that_never_appears(activat
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("reported", [True, False])
-async def test_late_arm_report_is_reread_after_a_refresh(reported):
-    controller, state = _bitwig()
-    arm = controller.client.set_track_record_arm
-    arm.side_effect = None  # Bitwig says nothing while the confirmation waits
-
-    def wait_for_quiet(*args, **kwargs):
-        if arm.called and reported:  # the final refresh brings the report
-            state["/track/2/recarm"] = 1
-        return True
-
-    controller.server.wait_for_quiet.side_effect = wait_for_quiet
+async def test_unconfirmed_arm_is_reported_and_not_sent_again():
+    controller, _ = _bitwig()
+    controller.client.set_track_record_arm.side_effect = None  # Bitwig says nothing
 
     text = await _run(controller, "apply_recipe", name="nuss")
 
-    assert ("armed" in text.splitlines()[0]) == reported
-    assert ("didn't confirm the track is armed" in text) != reported
+    assert "didn't confirm the track is armed" in text
+    controller.client.set_track_record_arm.assert_called_once_with(2, True)
+    controller.client.refresh.assert_not_called()
 
 
 @pytest.mark.parametrize("db, ok", [(0, True), ("-inf", True), (0.5, False)])

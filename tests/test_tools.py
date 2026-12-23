@@ -3,14 +3,14 @@ Tests for the Bitwig MCP Server tools module.
 """
 
 import threading
-import time
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, call, patch
 
 import pytest
 
 from bitwig_mcp_server.mcp.resources import _read_tracks_resource
 from bitwig_mcp_server.mcp.tools import execute_tool, get_bitwig_tools
 from bitwig_mcp_server.osc.server import BitwigOSCServer
+from bitwig_mcp_server.settings import Settings
 
 
 def test_get_bitwig_tools():
@@ -106,25 +106,6 @@ def test_get_bitwig_tools():
 
 
 @pytest.mark.asyncio
-async def test_execute_tool_transport_play():
-    """Test execute_tool with transport_play tool."""
-    # Create mock controller
-    controller = MagicMock()
-    controller.client = MagicMock()
-
-    # Execute the tool
-    result = await execute_tool(controller, "transport_play", {})
-
-    # Check that the expected client method was called
-    controller.client.play.assert_called_once()
-
-    # Check the result
-    assert len(result) == 1
-    assert result[0].type == "text"
-    assert "toggled" in result[0].text
-
-
-@pytest.mark.asyncio
 async def test_execute_tool_set_tempo():
     """Test execute_tool with set_tempo tool."""
     # Create mock controller
@@ -178,30 +159,6 @@ async def test_execute_tool_set_track_volume():
     assert len(result) == 1
     assert result[0].type == "text"
     assert "Track 1 volume set to 64" in result[0].text
-
-
-@pytest.mark.asyncio
-async def test_execute_tool_transport_stop():
-    """Test execute_tool with transport_stop tool."""
-    controller = MagicMock()
-    controller.client = MagicMock()
-
-    result = await execute_tool(controller, "transport_stop", {})
-
-    controller.client.stop.assert_called_once()
-    assert result[0].text == "Transport stopped"
-
-
-@pytest.mark.asyncio
-async def test_execute_tool_transport_record():
-    """Test execute_tool with transport_record tool."""
-    controller = MagicMock()
-    controller.client = MagicMock()
-
-    result = await execute_tool(controller, "transport_record", {})
-
-    controller.client.record.assert_called_once()
-    assert result[0].text == "Recording started"
 
 
 @pytest.mark.asyncio
@@ -305,8 +262,7 @@ async def test_execute_tool_set_track_send_enabled(current, enabled, toggles):
     assert controller.client.toggle_track_send_enabled.call_count == toggles
     state = "enabled" if enabled else "disabled"
     assert result[0].text == f"Track 1 send 2 {state}"
-    # The state is read fresh, or a toggle could go the wrong way
-    controller.client.refresh.assert_called()
+    controller.client.refresh.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -358,8 +314,11 @@ async def test_execute_tool_set_track_send_enabled_invalid(arguments, error):
 @pytest.mark.asyncio
 async def test_execute_tool_set_track_record_arm():
     """Test execute_tool with set_track_record_arm tool."""
-    controller = MagicMock()
-    controller.client = MagicMock()
+    state = {"/track/1/recarm": 0}
+    controller = _controller_with_messages(state)
+    controller.client.set_track_record_arm.side_effect = lambda i, on: state.update(
+        {f"/track/{i}/recarm": int(on)}
+    )
 
     result = await execute_tool(
         controller, "set_track_record_arm", {"track_index": 1, "armed": True}
@@ -386,8 +345,11 @@ async def test_execute_tool_set_track_record_arm():
 @pytest.mark.asyncio
 async def test_execute_tool_set_track_solo():
     """Test execute_tool with set_track_solo tool."""
-    controller = MagicMock()
-    controller.client = MagicMock()
+    state = {"/track/1/solo": 0}
+    controller = _controller_with_messages(state)
+    controller.client.set_track_solo.side_effect = lambda i, on: state.update(
+        {f"/track/{i}/solo": int(on)}
+    )
 
     result = await execute_tool(
         controller, "set_track_solo", {"track_index": 1, "solo": True}
@@ -1247,6 +1209,9 @@ def _controller_with_messages(messages):
     controller.server.wait_for_quiet.return_value = True
     controller.server.wait_until.return_value = True
     controller.server.wait_for_address.return_value = True
+    controller.server.wait_for_value.side_effect = lambda address, predicate, _: (
+        predicate(messages.get(address))
+    )
     controller.server.received_since.return_value = False
     controller.server.recent_addresses.return_value = []
     return controller
@@ -1254,9 +1219,10 @@ def _controller_with_messages(messages):
 
 @pytest.mark.asyncio
 async def test_execute_tool_list_tracks():
-    """list_tracks refreshes Bitwig state and lists only tracks that exist."""
+    """list_tracks answers from the cache and lists only tracks that exist."""
     controller = _controller_with_messages(
         {
+            "/track/1/exists": 1,
             "/track/1/name": "Drums",
             "/track/1/volume": 100,
             "/track/1/mute": 0,
@@ -1267,7 +1233,7 @@ async def test_execute_tool_list_tracks():
 
     result = await execute_tool(controller, "list_tracks", {})
 
-    controller.client.refresh.assert_called_once()
+    controller.client.refresh.assert_not_called()
     text = result[0].text
     assert "Track 1: Drums" in text
     assert "Volume: 100" in text
@@ -1297,18 +1263,18 @@ async def test_execute_tool_list_tracks_skips_deleted_track():
     """A track reported as non-existent is skipped even if its name is still cached."""
     controller = _controller_with_messages(
         {
-            "/track/3/name": "Stale Name",
-            "/track/3/exists": 0,
-            "/track/4/name": "Live Track",
-            "/track/4/exists": 1,
+            "/track/1/name": "Live Track",
+            "/track/1/exists": 1,
+            "/track/2/name": "Stale Name",
+            "/track/2/exists": 0,
         }
     )
 
     result = await execute_tool(controller, "list_tracks", {})
 
     assert "Stale Name" not in result[0].text
-    assert "Track 3" not in result[0].text
-    assert "Track 4: Live Track" in result[0].text
+    assert "Track 2" not in result[0].text
+    assert "Track 1: Live Track" in result[0].text
 
 
 def test_read_tracks_resource_respects_bank_size():
@@ -1352,7 +1318,7 @@ async def test_execute_tool_get_track_info():
 
     result = await execute_tool(controller, "get_track_info", {"track_index": 2})
 
-    controller.client.refresh.assert_called_once()
+    controller.client.refresh.assert_not_called()
     text = result[0].text
     assert "Track: Bass" in text
     assert "Pan: 64" in text
@@ -1381,109 +1347,77 @@ async def test_execute_tool_get_track_info_errors():
     "name, arguments",
     [("list_tracks", {}), ("get_track_info", {"track_index": 1})],
 )
-async def test_track_reads_note_when_bitwig_still_updating(name, arguments, settled):
-    """Track reads note it only when the data and the fallback both time out."""
-    controller = _controller_with_messages({"/track/1/name": "Drums"})
-    controller.server.wait_until.return_value = False
-    controller.server.wait_for_address.return_value = False
+async def test_track_reads_seed_an_empty_cache_once(name, arguments, settled):
+    """A read refreshes only for data never received, and notes a slow seed."""
+    messages = {}
+    controller = _controller_with_messages(messages)
+    controller.client.refresh.side_effect = lambda: messages.update(
+        {"/track/1/exists": 1, "/track/1/name": "Drums"}
+    )
     controller.server.wait_for_quiet.return_value = settled
 
     result = await execute_tool(controller, name, arguments)
 
-    note = "Note: Bitwig was still sending updates after 5s"
+    note = "Note: Bitwig was still sending updates after 15s"
     assert (note in result[0].text) is not settled
     assert "Drums" in result[0].text
 
+    await execute_tool(controller, name, arguments)
+    controller.client.refresh.assert_called_once()
+
+
+_FLAGS = [
+    ("set_track_record_arm", "armed", "recarm", ("record armed", "record disarmed")),
+    ("set_track_solo", "solo", "solo", ("solo enabled", "solo disabled")),
+]
+
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "name, argument, flag, command",
-    [
-        (
-            "set_track_record_arm",
-            "armed",
-            "recarm",
-            ("record armed", "record disarmed"),
-        ),
-        ("set_track_solo", "solo", "solo", ("solo enabled", "solo disabled")),
-    ],
-)
+@pytest.mark.parametrize("name, argument, flag, command", _FLAGS)
 @pytest.mark.parametrize("value", [True, False])
-async def test_track_flag_confirmation(
-    monkeypatch, name, argument, flag, command, value
-):
-    """Arm and solo report success only once Bitwig echoes the new value."""
-    monkeypatch.setenv("BITWIG_MCP_CONFIRM_TIMEOUT", "0.2")
+async def test_track_flag_waits_for_the_push(name, argument, flag, command, value):
+    """A late push still confirms, and nothing is refreshed."""
     address = f"/track/7/{flag}"
-    last_field = "/track/7/recordQuantization"
-    arguments = {"track_index": 7, argument: value}
-    done = f"Track 7 {command[0] if value else command[1]}"
-    old = {address: int(not value)}
+    controller = _pushing_controller({address: int(not value)})
+    _push_later(controller, name, (address, int(value)))
 
-    controller = _refreshing_controller(old, {address: int(value), last_field: "OFF"})
-    result = await execute_tool(controller, name, arguments)
-    assert result[0].text == done
-    controller.client.refresh.assert_called_once()
+    result = await execute_tool(controller, name, {"track_index": 7, argument: value})
 
-    # Never confirmed: one retry, not a refresh every poll
-    controller = _refreshing_controller(old, {**old, last_field: "OFF"})
-    with patch("bitwig_mcp_server.mcp.tools._FLAG_RETRY_DELAY", 0.05):
-        result = await execute_tool(controller, name, arguments)
-    assert result[0].text == (
-        f"{done} sent, but Bitwig did not confirm within 0.2s. The track may be "
-        "inactive (e.g. in a deactivated group) or Bitwig is lagging."
-    )
-    assert controller.client.refresh.call_count == 2
+    assert result[0].text == f"Track 7 {command[0] if value else command[1]}"
+    controller.client.refresh.assert_not_called()
 
 
 @pytest.mark.asyncio
-async def test_track_flag_confirmed_by_the_retry():
-    """The first refresh can be answered before Bitwig has applied the change."""
-    controller = _refreshing_controller({"/track/1/recarm": 0}, {})
-    replies = iter([0, 1])
+@pytest.mark.parametrize("name, argument, flag, command", _FLAGS)
+async def test_track_flag_never_pushed(monkeypatch, name, argument, flag, command):
+    monkeypatch.setenv("BITWIG_MCP_CONFIRM_TIMEOUT", "0.1")
+    controller = _pushing_controller({f"/track/7/{flag}": 0})
 
-    def refresh():
-        time.sleep(0.001)
-        controller.server._default_handler("/track/1/recarm", next(replies))
-        controller.server._default_handler("/track/1/recordQuantization", "OFF")
+    result = await execute_tool(controller, name, {"track_index": 7, argument: True})
 
-    controller.client.refresh.side_effect = refresh
-
-    with patch("bitwig_mcp_server.mcp.tools._FLAG_RETRY_DELAY", 0.05):
-        result = await execute_tool(
-            controller, "set_track_record_arm", {"track_index": 1, "armed": True}
-        )
-
-    assert result[0].text == "Track 1 record armed"
-    assert controller.client.refresh.call_count == 2
+    assert result[0].text.startswith(
+        f"Track 7 {command[0]} sent, but Bitwig did not confirm within 0.1s."
+    )
+    # Sent once, not again
+    getattr(controller.client, name).assert_called_once_with(7, True)
+    controller.client.refresh.assert_not_called()
 
 
 @pytest.mark.asyncio
-async def test_track_flag_arrives_after_the_refresh(monkeypatch):
-    """A late value still confirms, without another refresh."""
-    monkeypatch.setenv("BITWIG_MCP_CONFIRM_TIMEOUT", "1")
-    controller = _refreshing_controller(
-        {"/track/1/recarm": 0}, {"/track/1/recordQuantization": "OFF"}
-    )
-    timer = threading.Timer(
-        0.1, controller.server._default_handler, ("/track/1/recarm", 1)
-    )
-    timer.start()
+@pytest.mark.parametrize("name, argument, flag, command", _FLAGS)
+async def test_track_flag_already_set_sends_nothing(name, argument, flag, command):
+    controller = _pushing_controller({f"/track/7/{flag}": 1})
 
-    result = await execute_tool(
-        controller, "set_track_record_arm", {"track_index": 1, "armed": True}
-    )
+    result = await execute_tool(controller, name, {"track_index": 7, argument: True})
 
-    timer.join()
-    assert result[0].text == "Track 1 record armed"
-    controller.client.refresh.assert_called_once()
+    assert result[0].text == f"Track 7 {command[0]}"
+    assert controller.client.method_calls == []
 
 
 @pytest.mark.asyncio
 async def test_still_updating_note_names_busy_addresses():
-    """A timed-out read lists what Bitwig was still sending."""
-    controller = _controller_with_messages({"/track/1/name": "Drums"})
-    controller.server.wait_until.return_value = False
+    """A timed-out seed lists what Bitwig was still sending."""
+    controller = _controller_with_messages({})
     controller.server.wait_for_quiet.return_value = False
     controller.server.recent_addresses.return_value = [("/foo", 42), ("/bar", 17)]
 
@@ -1594,7 +1528,7 @@ def _new_project_controller(
 ):
     """A mock controller backed by a real, unstarted server and a fake Bitwig.
 
-    Like Bitwig, the fake sends values when they change, and all of them on /refresh.
+    Like Bitwig, the fake pushes values when they change.
     `cached_name=None` means no project was open and nothing is cached.
 
     Args:
@@ -1622,8 +1556,7 @@ def _new_project_controller(
                 threading.Timer(engine_delay, send, ("/project/engine", 0)).start()
             else:
                 send("/project/engine", 0)
-            bitwig["/track/1/exists"] = 1
-            bitwig["/track/1/recordQuantization"] = "OFF"
+            send("/track/1/exists", 1)
         elif slot == 2 and engine_on:
             send("/project/engine", 1)
 
@@ -1701,49 +1634,36 @@ async def test_new_project_engine_arrives_late(short_timeouts):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("pushed", [True, False])
-async def test_new_project_engine_slow_to_start(monkeypatch, short_timeouts, pushed):
-    """Engine 1 (old project), then 0, then 1 some time after the action is "on".
-
-    When Bitwig doesn't push the 1, the final refresh finds it.
-    """
+async def test_new_project_engine_slow_to_start(monkeypatch, short_timeouts):
+    """Engine 1 (old project), then 0, then 1 some time after the action is "on"."""
     monkeypatch.setenv("BITWIG_MCP_NEW_PROJECT_TIMEOUT", "1.0")
     # Longer than the confirm timeout, so only new_project_timeout can cover it
     monkeypatch.setenv("BITWIG_MCP_CONFIRM_TIMEOUT", "0.1")
     controller = _new_project_controller()
     server = controller.server
     open_project = controller.client.run_action.side_effect
-    engine = {}
 
     def run_action(slot):
         if slot == 1:
             open_project(slot)
-            engine["value"] = 0
         else:
-            threading.Timer(0.3, start_engine).start()
-
-    def start_engine():
-        engine["value"] = 1
-        if pushed:
-            server._default_handler("/project/engine", 1)
-
-    def refresh():
-        server._default_handler("/project/engine", engine["value"])
-        server._default_handler("/track/1/exists", 1)
-        server._default_handler("/track/1/recordQuantization", "OFF")
+            threading.Timer(
+                0.3, server._default_handler, ("/project/engine", 1)
+            ).start()
 
     controller.client.run_action.side_effect = run_action
-    controller.client.refresh.side_effect = refresh
 
     result = await execute_tool(controller, "new_project", {})
 
     assert result[0].text == _OPENED
+    controller.client.refresh.assert_not_called()
 
 
 @pytest.mark.asyncio
 async def test_new_project_engine_already_on(short_timeouts):
-    """An unchanged engine state is asked for again, and left alone."""
+    """Bitwig pushes no unchanged engine state: the cached one stands."""
     controller = _new_project_controller()
+    controller.server._default_handler("/track/1/exists", 1)
 
     def run_action(slot):
         controller.server._default_handler("/project/name", "New 4")
@@ -1767,7 +1687,6 @@ async def test_new_project_tracks_not_loaded(short_timeouts):
         controller.server._default_handler("/project/engine", 1)
 
     controller.client.run_action.side_effect = run_action
-    controller.client.refresh.side_effect = None
 
     result = await execute_tool(controller, "new_project", {})
 
@@ -1874,48 +1793,32 @@ async def test_run_action_refused(arguments, message):
     controller.client.run_action.assert_not_called()
 
 
-def _refreshing_controller(cached, refreshed):
-    """Controller with a real OSC cache; /refresh delivers `refreshed` in order."""
+def _pushing_controller(cached):
+    """A mock client beside a real OSC cache. Nothing is pushed by itself."""
     controller = MagicMock()
     controller.server = BitwigOSCServer()
     for address, value in cached.items():
         controller.server._default_handler(address, value)
+    return controller
 
-    def refresh():
-        time.sleep(0.001)  # so arrivals are later than the refresh
-        for address, value in refreshed.items():
+
+def _push_later(controller, method, *messages, delay=0.1):
+    """Have Bitwig push `messages` a while after a client method is called."""
+
+    def push():
+        for address, value in messages:
             controller.server._default_handler(address, value)
 
-    controller.client.refresh.side_effect = refresh
-    return controller
+    getattr(controller.client, method).side_effect = lambda *_: threading.Timer(
+        delay, push
+    ).start()
 
 
 def _track(index, name):
     return {
         f"/track/{index}/exists": int(bool(name)),
         f"/track/{index}/name": name,
-        f"/track/{index}/recordQuantization": "OFF",
     }
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "name, arguments, refreshed",
-    [
-        ("list_tracks", {}, {**_track(1, "Drums"), "/track/2/exists": 0}),
-        ("get_track_info", {"track_index": 1}, _track(1, "Drums")),
-    ],
-)
-async def test_track_reads_finish_on_the_data_they_need(name, arguments, refreshed):
-    """A read ends once its tracks arrive, without waiting for Bitwig to go quiet."""
-    controller = _refreshing_controller({}, refreshed)
-
-    with patch.object(controller.server, "wait_for_quiet") as quiet:
-        result = await execute_tool(controller, name, arguments)
-
-    quiet.assert_not_called()
-    assert "Drums" in result[0].text
-    assert "Note:" not in result[0].text
 
 
 @pytest.mark.asyncio
@@ -1924,27 +1827,149 @@ async def test_track_reads_finish_on_the_data_they_need(name, arguments, refresh
     [("list_tracks", {}), ("check_levels", {"track_indices": [1, 3]})],
 )
 async def test_reads_ignore_cached_tracks_after_the_last_one(name, arguments):
-    """Slots after the first missing track may be stale, so they aren't read."""
-    controller = _refreshing_controller(
-        {"/track/3/name": "Deleted", "/track/3/recarm": 1},
-        {**_track(1, "Drums"), "/track/2/exists": 0},
+    """Slots after the first missing track are empty, so they aren't read."""
+    controller = _pushing_controller(
+        {
+            **_track(1, "Drums"),
+            "/track/2/exists": 0,
+            "/track/3/exists": 0,
+            "/track/3/name": "",
+            "/track/3/recarm": 1,
+        }
     )
 
     result = await execute_tool(controller, name, arguments)
 
-    assert "Deleted" not in result[0].text
+    assert "Track 3:" not in result[0].text
+    controller.client.refresh.assert_not_called()
 
 
 @pytest.mark.asyncio
-async def test_list_tracks_waits_for_the_last_slot_of_a_full_bank(monkeypatch):
+async def test_reads_use_the_bank_size_bitwig_reported(monkeypatch):
     monkeypatch.setenv("BITWIG_MCP_TRACK_BANK_SIZE", "2")
-    controller = _refreshing_controller({}, {**_track(1, "Drums"), **_track(2, "Bass")})
+    cached = {}
+    for i in range(1, 5):
+        cached.update(_track(i, f"Synth {i}"))
+    controller = _pushing_controller(cached)
 
-    with patch.object(controller.server, "wait_for_quiet") as quiet:
-        result = await execute_tool(controller, "list_tracks", {})
+    result = await execute_tool(controller, "list_tracks", {})
 
-    quiet.assert_not_called()
-    assert "Track 2: Bass" in result[0].text
+    assert "Track 4: Synth 4" in result[0].text
+
+
+def _transport(playing, recording, obeys=("/play", "/record"), delay=0.05):
+    """A Bitwig transport: /record toggles, /play sets, addresses in `obeys` push."""
+    controller = _pushing_controller({"/play": int(playing), "/record": int(recording)})
+    server = controller.server
+
+    def push(address, value):
+        if address in obeys:
+            threading.Timer(delay, server._default_handler, (address, value)).start()
+
+    controller.client.record.side_effect = lambda: push(
+        "/record", 1 - server.get_message("/record")
+    )
+    controller.client.play.side_effect = lambda on: push("/play", int(on))
+    return controller
+
+
+async def _run_transport(controller, tool):
+    """Run a transport tool, returning its reply and everything it sent."""
+    with patch(
+        "bitwig_mcp_server.mcp.tools.get_settings",
+        return_value=Settings(confirm_timeout=0.3),
+    ):
+        result = await execute_tool(controller, tool, {})
+    return result[0].text, controller.client.method_calls
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "playing, recording, sent_calls",
+    [
+        (False, False, [call.record(), call.play(True)]),
+        (True, False, [call.record()]),
+        # Sending /record again would switch it off
+        (False, True, [call.play(True)]),
+        (True, True, []),
+    ],
+)
+async def test_transport_record_sends_only_what_differs(playing, recording, sent_calls):
+    text, sent = await _run_transport(
+        _transport(playing, recording), "transport_record"
+    )
+
+    assert sent == sent_calls
+    assert text == "Recording: record on, transport playing"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "obeys, expected",
+    [
+        (("/record",), "record on, Bitwig did not confirm the transport playing"),
+        (("/play",), "Bitwig did not confirm record on, transport playing"),
+    ],
+)
+async def test_transport_record_names_the_part_not_confirmed(obeys, expected):
+    controller = _transport(False, False, obeys=obeys)
+
+    text, sent = await _run_transport(controller, "transport_record")
+
+    assert text.startswith(f"Recording not confirmed: {expected}. ")
+    assert "check the transport before retrying" in text
+    assert sent == [call.record(), call.play(True)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "tool, playing, sent_calls, expected",
+    [
+        ("transport_play", False, [call.play(True)], "Transport playing"),
+        ("transport_play", True, [], "Transport is already playing"),
+        ("transport_stop", True, [call.play(False)], "Transport stopped"),
+        ("transport_stop", False, [], "Transport was not playing"),
+    ],
+)
+async def test_transport_play_and_stop(tool, playing, sent_calls, expected):
+    text, sent = await _run_transport(_transport(playing, False), tool)
+
+    assert sent == sent_calls
+    assert text == expected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "tool, playing", [("transport_play", False), ("transport_stop", True)]
+)
+async def test_transport_play_and_stop_unconfirmed(tool, playing):
+    controller = _transport(playing, False, obeys=())
+
+    text, sent = await _run_transport(controller, tool)
+
+    assert "did not confirm" in text
+    assert "check the transport before retrying" in text
+    assert len(sent) == 1
+
+
+@pytest.mark.asyncio
+async def test_transport_stop_says_record_is_still_on():
+    text, _ = await _run_transport(_transport(True, True), "transport_stop")
+
+    assert text == (
+        "Transport stopped. Record is still on, so playing again will record"
+    )
+
+
+@pytest.mark.asyncio
+async def test_transport_sends_nothing_without_bitwigs_state():
+    controller = _controller_with_messages({})
+
+    result = await execute_tool(controller, "transport_record", {})
+
+    assert "did not report the transport state" in result[0].text
+    controller.client.record.assert_not_called()
+    controller.client.play.assert_not_called()
 
 
 def _track_active_controller(

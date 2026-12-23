@@ -100,8 +100,7 @@ async def test_fx_bank_toggles_in_and_out_under_the_lock():
     assert not tools.bank_lock.locked()
     assert controller.client.toggle_track_bank.call_count == 2
     assert controller.server.fx_bank_active is False
-    controller.server.clear_prefix.assert_any_call("/fxtrack/")
-    controller.server.clear_prefix.assert_called_with("/track/")
+    controller.client.refresh.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -269,8 +268,7 @@ async def test_fx_bad_arguments_do_not_switch_banks(name, arguments):
 async def test_fx_change_not_confirmed(name, arguments):
     controller = _fx_controller()
 
-    with patch.object(tools, "_confirm_fx_value", AsyncMock(return_value=False)):
-        text = await _run(controller, name, arguments)
+    text = await _run(controller, name, arguments)
 
     assert "did not confirm" in text
     assert controller.client.toggle_track_bank.call_count == 2
@@ -294,13 +292,75 @@ async def test_track_tools_wait_for_the_instrument_bank():
 
 
 @pytest.mark.asyncio
-async def test_fx_bank_asks_again_when_the_flag_is_lost():
-    controller = _fx_controller(confirm_switch=(False, True, True))
+async def test_fx_bank_resyncs_and_leaves_when_the_flag_is_lost():
+    controller = _fx_controller(confirm_switch=(False, True))
+    server = controller.server
+    # The refresh sends the flag again, showing that the toggle did happen
+    controller.client.refresh.side_effect = lambda: setattr(
+        server, "fx_bank_active", True
+    )
 
-    async with fx_bank(controller):
-        assert controller.server.fx_bank_active is True
-        # The second wait followed a /refresh, not another toggle
-        controller.client.toggle_track_bank.assert_called_once()
-        assert controller.client.refresh.call_count == 2
+    with pytest.raises(RuntimeError, match="switch to the FX tracks"):
+        async with fx_bank(controller):
+            pass
 
+    controller.client.refresh.assert_called_once()
     assert controller.client.toggle_track_bank.call_count == 2
+    assert server.fx_bank_active is False
+
+
+class _DrivenByMoss:
+    """Two track banks behind the same addresses, sending only what changes."""
+
+    def __init__(self, server):
+        self.server = server
+        self.fx = False
+        self.sent = {}
+        self.tracks = {"name": "Drums", "type": "instrument", "mute": 0, "pan": 64}
+        self.effects = {"name": "Reverb", "type": "effect", "mute": 0, "pan": 64}
+
+    def flush(self):
+        bank = self.effects if self.fx else self.tracks
+        values = {f"/track/1/{key}": value for key, value in bank.items()}
+        values["/track/1/exists"] = 1
+        values["/track/toggleBank"] = int(self.fx)  # after the tracks, as sent
+        for address, value in values.items():
+            if self.sent.get(address) != value:
+                self.sent[address] = value
+                self.server._default_handler(address, value)
+
+    def toggle(self):
+        self.fx = not self.fx
+        self.flush()
+
+
+@pytest.mark.asyncio
+async def test_bank_switch_files_unchanged_values_without_a_refresh():
+    """A switch sends only the values that differ between the two banks."""
+    controller = MagicMock()
+    server = controller.server = BitwigOSCServer()
+    bitwig = _DrivenByMoss(server)
+    bitwig.flush()
+    controller.client.toggle_track_bank.side_effect = bitwig.toggle
+
+    for _ in range(2):
+        async with fx_bank(controller):
+            assert server.get_message("/fxtrack/1/name") == "Reverb"
+            assert server.get_message("/fxtrack/1/pan") == 64
+            assert server.get_message("/fxtrack/1/mute") == 0
+
+        assert server.get_message("/track/1/name") == "Drums"
+        assert server.get_message("/track/1/type") == "instrument"
+        assert server.get_message("/track/1/pan") == 64
+
+    controller.client.refresh.assert_not_called()
+
+
+def test_reported_bank_size_counts_empty_slots():
+    server = BitwigOSCServer()
+    assert server.reported_bank_size() is None
+
+    for i in range(1, 17):
+        server._default_handler(f"/track/{i}/exists", int(i < 3))
+
+    assert server.reported_bank_size() == 16

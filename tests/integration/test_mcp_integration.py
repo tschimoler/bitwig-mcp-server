@@ -139,38 +139,12 @@ async def test_read_transport_resource(mcp_server: BitwigMCPServer):
 
 @pytest.mark.asyncio
 async def test_call_transport_tool(mcp_server: BitwigMCPServer):
-    """Test calling the transport play tool."""
-    # Get initial play state
-    transport_info = await mcp_server.read_resource("bitwig://transport")
-    initial_playing = "Playing: True" in transport_info
-
-    # Toggle play state
+    """Test the transport play and stop tools."""
     response: List[TextContent] = await mcp_server.call_tool("transport_play", {})
+    assert response[0].text in ("Transport playing", "Transport is already playing")
 
-    # Verify tool execution response
-    assert response is not None
-    assert len(response) > 0
-    assert "Transport play/pause toggled" in response[0].text
-
-    # Wait for Bitwig to update
-    await asyncio.sleep(1)
-
-    # Verify play state changed
-    transport_info = await mcp_server.read_resource("bitwig://transport")
-    new_playing = "Playing: True" in transport_info
-
-    # Toggle state should have changed (unless there's a timing issue)
-    # Some Bitwig versions might handle OSC commands differently
-    if new_playing == initial_playing:
-        logger.warning(
-            "Play state did not change as expected - this might be a Bitwig issue"
-        )
-    else:
-        assert new_playing != initial_playing
-
-    # Reset to original state
-    await mcp_server.call_tool("transport_play", {})
-    await asyncio.sleep(1)
+    response = await mcp_server.call_tool("transport_stop", {})
+    assert response[0].text.startswith("Transport stopped")
 
 
 @pytest.mark.asyncio

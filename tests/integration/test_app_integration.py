@@ -163,22 +163,10 @@ class TestBitwigMCPServerIntegration:
         assert play_tools, "No transport_play tool found"
         play_tool = play_tools[0]
 
-        # Get initial play state
-        initial_state = bool(server.controller.server.get_message("/play"))
-        logger.info(f"Initial play state: {initial_state}")
-
-        # Toggle playback
         result = await client.call_tool(play_tool.name)
-
-        # Wait briefly for state to propagate
-        await asyncio.sleep(0.5)
-
-        # Check that state changed (or at least we got a response)
         assert result is not None, "No response from play tool"
 
-        # Toggle back to original state
-        await client.call_tool(play_tool.name)
-        await asyncio.sleep(0.5)  # Allow time for state to return to original
+        await client.call_tool("transport_stop")
 
     @pytest.mark.asyncio
     async def test_tempo_control(self, server_client):
