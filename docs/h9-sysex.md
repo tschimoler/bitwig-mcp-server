@@ -1,7 +1,7 @@
 # Eventide H9 SysEx (PRU-34)
 
 **Status: confirmed on the pedal** except where noted. Reading is confirmed on Tom's H9 (software 5.9.1, DIN MIDI through
-port 5 of the micro lite, 2026-12-23); Setting system variables and selecting presets work;
+port 5 of the micro lite, 2026-12-23). Setting system variables and selecting presets work;
 writing a knob value at full resolution works (tested on Mix). Claims are labelled by source:
 
 - **Eventide**: [MIDI Sysex Messages for the Eventide Factor series pedals][spec],
