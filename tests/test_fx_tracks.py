@@ -166,7 +166,7 @@ async def test_list_fx_tracks():
     text = await _run(controller, "list_fx_tracks")
 
     assert "FX Track 1: Chompi FX" in text
-    assert "  Volume: 101\n  Pan: 64\n  Mute: False" in text
+    assert "  Volume: 101\n  Pan: centre (64)\n  Mute: False" in text
     assert "FX Track 2: H9\n  Type: effect\n  VU: 40" in text
     assert "FX Track 3" not in text
     assert controller.client.toggle_track_bank.call_count == 2

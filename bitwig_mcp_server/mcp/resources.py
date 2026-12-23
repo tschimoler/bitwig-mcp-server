@@ -11,6 +11,7 @@ from mcp.types import Resource
 
 from bitwig_mcp_server.osc.controller import BitwigOSCController
 from bitwig_mcp_server.settings import get_settings
+from bitwig_mcp_server.utils.pan import pan_with_raw_text
 
 # Set up logging
 logger = logging.getLogger(__name__)
@@ -495,7 +496,7 @@ def _read_tracks_resource(
             if volume is not None:
                 track_info.append(f"  Volume: {_volume_text(controller, i, volume)}")
             if pan is not None:
-                track_info.append(f"  Pan: {pan}")
+                track_info.append(f"  Pan: {pan_with_raw_text(pan)}")
             if mute is not None:
                 track_info.append(f"  Mute: {bool(mute)}")
             if solo is not None:
@@ -551,6 +552,8 @@ def _read_track_resource(controller: BitwigOSCController, track_index: int) -> s
                 value = bool(value)
             elif prop_key == "volume":
                 value = _volume_text(controller, track_index, value)
+            elif prop_key == "pan":
+                value = pan_with_raw_text(value)
             result.append(f"{prop_name}: {value}")
 
     return "\n".join(result)
