@@ -1,8 +1,8 @@
 # Eventide H9 SysEx (PRU-34)
 
-**Status: draft.** Reading is confirmed on Tom's H9 (software 5.9.1, DIN MIDI through
+**Status: confirmed on the pedal** except where noted. Reading is confirmed on Tom's H9 (software 5.9.1, DIN MIDI through
 port 5 of the micro lite, 2026-12-23); Setting system variables and selecting presets work;
-writing knob values is not tested. Claims are labelled by source:
+writing a knob value at full resolution works (tested on Mix). Claims are labelled by source:
 
 - **Eventide**: [MIDI Sysex Messages for the Eventide Factor series pedals][spec],
   V1.1, 11 January 2018. Written for the Factor pedals; mentions the H9 in places.
@@ -57,7 +57,8 @@ DUAL BIG WARM DI                                        preset name
 - Knob 1 (Mix on this preset) is the 11th field of the first hex line, and runs to
   `7FE0`. Turning it to maximum changed `5ea0` to `7fe0`, and the 10th decimal from
   `59.65` to `100`. Nothing else changed but the checksum.
-- So the decimal line holds the knob values **in real units**. From that one change
+- So the decimal line holds the knob values **in real units** (knob 2's place, 9th, is
+  confirmed too: an unsaved edit showed as `0` there and in its hex field). From that one change
   and the Community knob order, it appears to run knob 10 down to knob 1, followed by
   two unused values. Only knob 1's position is confirmed.
 - The checksum is the sum of every field on the four number lines (decimals truncated),
@@ -133,20 +134,40 @@ with `4E`. A reply took 193-330 ms (median 211 ms, 25 samples, 234-270 bytes).
 - The `preset` number in a dump does not mean the dump equals that stored preset: an
   unsaved sound reported slot 1, whose stored preset is different.
 
-## Setting values at full resolution
+## Setting values at full resolution (Captured)
 
-- Eventide documents **no key for the current knob values**. VALUE_PUT reaches
-  system variables, including expression min/max, but not knobs 1–10.
-- The candidate is to send a modified PROGRAM_DUMP (`4F`) back to the pedal, which
-  one community project does. Untested here: whether it changes only the live sound
-  or also overwrites the stored preset slot, and whether it is audible as a glitch.
+**It works, by writing the whole current preset back.** Eventide documents no key for
+individual knob values, but the pedal accepts its own dump format as input:
+
+1. Read the current preset (`4E`).
+2. Change the knob's field in the first hex line (`0`-`7FE0`).
+3. Recompute `C_xxxx`.
+4. Send `F0 1C 70 00 4F <text> 00 F7`.
+
+```
+before   b 6608 602c 2f80 7fe0 661e 7fe0 0 261e 0 47be 0    C_e387
+sent     b 6608 602c 2f80 7fe0 661e 7fe0 0 261e 0 3abc 0    C_d685
+read     identical to what was sent; variable 301 = 15036 (= 0x3abc)
+```
+
+- The value was taken exactly (a CC could not produce it), and the pedal's live Mix
+  variable (`301`) followed it.
+- **No stored preset changed**: all 99 were compared before and after. Writing the
+  original dump back restored the sound exactly.
+- The pedal uses the **hex** value. The decimal line was left stale and was read back
+  unchanged, so do not trust it after a write.
+- The pedal sent no OK or ERROR reply. Confirm a write by reading the preset again.
+- Not tested: whether the change is audible as a glitch (the whole preset is resent),
+  how fast writes can repeat, a bad checksum, and knobs other than Mix.
+
+For continuous control, CCs (128 steps) remain the lighter option. Use the dump
+write when an exact value matters.
 
 ## Still to confirm on the pedal
 
-1. A knob set by writing the dump back: resolution, audible effect, whether the
-   stored preset changes, and whether the pedal reads the hex or the decimal value.
-   **Held back by Tom.**
-2. The dump positions of knobs 2-10 (inferred above) and of the expression value.
+1. Whether a dump write glitches the audio, and how often it can be repeated.
+2. The dump positions of knobs 3-10 (inferred above) and of the expression value.
+   Knobs 1 and 2 are confirmed.
 3. Whether any setting makes the pedal announce preset changes.
 
 `scripts/h9_sysex.py` runs each of these; its docstring lists the commands. Captures
