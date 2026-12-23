@@ -17,6 +17,9 @@ from mcp.types import TextContent, Tool
 
 from bitwig_mcp_server.macos import bring_bitwig_to_front
 from bitwig_mcp_server.mcp.resources import (
+    _read_browser_state,
+    _read_device_chain,
+    _read_selected_device,
     _read_track_resource,
     _read_track_sends_resource,
     _read_tracks_resource,
@@ -200,14 +203,18 @@ def get_bitwig_tools() -> List[Tool]:
             },
         ),
         Tool(
-            name="get_device_info",
-            description="Get detailed information about a specific device",
+            name="search_device_index",
+            description=(
+                "Look up a device by name in the offline device index. This does "
+                "not read Bitwig: for the device on the selected track, use "
+                "get_selected_device or list_device_chain."
+            ),
             inputSchema={
                 "type": "object",
                 "properties": {
                     "device_name": {
                         "type": "string",
-                        "description": "Name of the device to get information about",
+                        "description": "Name of the device to look up",
                     },
                 },
                 "required": ["device_name"],
@@ -459,7 +466,7 @@ def get_bitwig_tools() -> List[Tool]:
         ),
         Tool(
             name="select_track",
-            description="Select a track by index (needed before reading device resources for that track)",
+            description="Select a track by index (needed before get_selected_device or list_device_chain for that track)",
             inputSchema={
                 "type": "object",
                 "properties": {
@@ -788,6 +795,34 @@ def get_bitwig_tools() -> List[Tool]:
             },
         ),
         Tool(
+            name="get_selected_device",
+            description=(
+                "Read the device selected on the selected track: name, chain "
+                "position, bypass, window, and the current parameter page with "
+                "displayed values. Follows the selection in Bitwig: call "
+                "select_track (and navigate_device) first."
+            ),
+            inputSchema={"type": "object", "properties": {}},
+        ),
+        Tool(
+            name="list_device_chain",
+            description=(
+                "List the devices on the selected track in order, with the selected "
+                "one marked, bypass states, and its layers if it has any. Follows "
+                "the selection in Bitwig: call select_track first."
+            ),
+            inputSchema={"type": "object", "properties": {}},
+        ),
+        Tool(
+            name="get_browser_state",
+            description=(
+                "Read Bitwig's browser: whether it is open, each filter's selected "
+                "item and the current page of results. Open it first with "
+                "browse_insert_device or browse_device_presets."
+            ),
+            inputSchema={"type": "object", "properties": {}},
+        ),
+        Tool(
             name="set_device_parameter",
             description="Set value of a device parameter. Requires Bitwig Settings → Controllers → Takeover Mode = Immediate; in pickup modes Bitwig ignores the value.",
             inputSchema={
@@ -1054,12 +1089,23 @@ def get_bitwig_tools() -> List[Tool]:
 
 
 _STRAGGLER_DELAY = 0.05  # For messages still being handled on other threads
+_PUSH_QUIET = 0.15  # A gap this long ends the updates pushed after a change
+_PUSH_TIMEOUT = 2.0
+
+# Tools that read pushed state: the address that shows it has arrived, and reader
+_STATE_READERS = {
+    "get_selected_device": ("/device/exists", _read_selected_device),
+    "list_device_chain": ("/device/exists", _read_device_chain),
+    "get_browser_state": ("/browser/isActive", _read_browser_state),
+}
 
 
-def _incomplete_note(controller: BitwigOSCController) -> str:
+def _incomplete_note(
+    controller: BitwigOSCController, timeout: Optional[float] = None
+) -> str:
     """The note for a read that timed out, naming what Bitwig was still sending."""
     note = (
-        f"\n\nNote: Bitwig was still sending updates after {_QUIET_TIMEOUT:g}s; "
+        f"\n\nNote: Bitwig was still sending updates after {timeout or _QUIET_TIMEOUT:g}s; "
         "this may be incomplete. Call again to re-check."
     )
     busy = controller.server.recent_addresses()
@@ -2314,6 +2360,31 @@ async def _apply_session(
     return _recipe_report(applied, failures, notes)
 
 
+async def _read_pushed_state(controller: BitwigOSCController, name: str) -> str:
+    """Answer a device or browser read from the cache.
+
+    The write tools for these don't wait, so let their updates finish arriving.
+    """
+    address, reader = _STATE_READERS[name]
+    settled = await _ensure_received(controller, address)
+    server = controller.server
+    if not await _wait_until(
+        controller,
+        lambda: time.monotonic() - server.last_state_change >= _PUSH_QUIET,
+        _PUSH_TIMEOUT,
+    ):
+        settled = False
+    if server.get_message(address) is None:
+        return (
+            "Bitwig has not reported this state. Check that Bitwig is running with "
+            "the DrivenByMoss OSC extension."
+        )
+    text = reader(controller)
+    if not settled:
+        text += _incomplete_note(controller, _PUSH_TIMEOUT)
+    return text
+
+
 async def execute_tool(
     controller: BitwigOSCController, name: str, arguments: Dict[str, Any]
 ) -> List[TextContent]:
@@ -2586,6 +2657,10 @@ async def _execute_tool(
             text = f"{info}\n\n{sends}"
             if not settled:
                 text += _incomplete_note(controller)
+            return [TextContent(type="text", text=text)]
+
+        elif name in _STATE_READERS:
+            text = await _read_pushed_state(controller, name)
             return [TextContent(type="text", text=text)]
 
         elif name == "check_levels":
@@ -3344,7 +3419,7 @@ async def _execute_tool(
                     )
                 ]
 
-        elif name == "get_device_info":
+        elif name == "search_device_index":
             device_name = arguments.get("device_name")
             if not device_name:
                 raise ValueError("Missing required argument: device_name")

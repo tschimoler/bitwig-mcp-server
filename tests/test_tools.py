@@ -57,6 +57,8 @@ def test_get_bitwig_tools():
         "next_live_loop_take",
         "set_device_parameter",
         # Device tools
+        "get_selected_device",
+        "list_device_chain",
         "toggle_device_bypass",
         "select_device_sibling",
         "navigate_device",
@@ -87,7 +89,8 @@ def test_get_bitwig_tools():
         "search_device_browser",
         "recommend_devices",
         "get_device_categories",
-        "get_device_info",
+        "search_device_index",
+        "get_browser_state",
     }
 
     # Verify that all expected tools are present

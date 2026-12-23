@@ -61,6 +61,9 @@ TRACK_BANK_ADDRESS = "/track/toggleBank"
 
 _TRACK_EXISTS = re.compile(r"/track/(\d+)/exists")
 
+# Modulation (an LFO, say) streams this for a parameter whose value is unchanged
+_MODULATED_SUFFIX = "/modulatedValue"
+
 # DrivenByMoss sends these without any state change worth waiting for: /update wraps
 # every bundle (VU-only ones too), and the position strings change during playback.
 _HEARTBEAT_ADDRESSES = frozenset({"/update", "/time/str", "/beat/str"})
@@ -79,7 +82,10 @@ def _is_note_color(address: str) -> bool:
 def _is_continuous(address: str) -> bool:
     """Whether an address streams continuously rather than reporting a state change"""
     return (
-        _is_meter(address) or _is_note_color(address) or address in _HEARTBEAT_ADDRESSES
+        _is_meter(address)
+        or _is_note_color(address)
+        or address.endswith(_MODULATED_SUFFIX)
+        or address in _HEARTBEAT_ADDRESSES
     )
 
 
