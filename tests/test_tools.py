@@ -1953,6 +1953,24 @@ async def test_transport_play_and_stop_unconfirmed(tool, playing):
 
 
 @pytest.mark.asyncio
+async def test_transport_stop_waits_for_bitwig_to_turn_record_off():
+    """Bitwig switches arranger record off on stop, after reporting the stop."""
+    controller = _transport(True, True)
+    server = controller.server
+
+    def stop(on):
+        for delay, address in ((0.05, "/play"), (0.3, "/record")):
+            threading.Timer(delay, server._default_handler, (address, 0)).start()
+
+    controller.client.play.side_effect = stop
+
+    text, sent = await _run_transport(controller, "transport_stop")
+
+    assert text == "Transport stopped, record off"
+    assert sent == [call.play(False)]
+
+
+@pytest.mark.asyncio
 async def test_transport_stop_says_record_is_still_on():
     text, _ = await _run_transport(_transport(True, True), "transport_stop")
 

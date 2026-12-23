@@ -90,8 +90,8 @@ def get_bitwig_tools() -> List[Tool]:
             name="apply_recipe",
             description=(
                 "Set up one instrument from the recipes file in the open project: "
-                "activate its template track, then set its label, volume, sends and "
-                "arm. Brings Bitwig to the front (macOS only). Reports anything "
+                "activate its template track, then set its label, volume, pan, sends "
+                "and arm. Brings Bitwig to the front (macOS only). Reports anything "
                 "Bitwig didn't confirm."
             ),
             inputSchema={
@@ -1228,6 +1228,12 @@ async def _transport_stop(controller: BitwigOSCController) -> str:
                 "Stop sent, but Bitwig did not confirm that the transport stopped"
                 + _CHECK_TRANSPORT
             )
+        if recording:
+            # Bitwig turns arranger record off on stop, and may push that after /play
+            if await _wait_for_value(
+                controller, "/record", _is_flag(False), _PUSH_TIMEOUT
+            ):
+                return "Transport stopped, record off"
     text = "Transport stopped" if playing else "Transport was not playing"
     if recording:
         text += ". Record is still on, so playing again will record"
@@ -2022,6 +2028,27 @@ async def _rename_applied(
     applied.done.append(f'renamed from "{applied.recipe.track}"{shown}')
 
 
+def _pan_to_value(pan: float) -> int:
+    """Turn a -100..+100 pan (0 centre) into DrivenByMoss's 0..127 (64 centre)."""
+    if pan < 0:
+        return round(64 + pan * 64 / 100)
+    return round(64 + pan * 63 / 100)
+
+
+def _pan_text(pan: float) -> str:
+    """A recipe's pan as the report shows it: L30, R20 or centre."""
+    if pan == 0:
+        return "centre"
+    return f"{'L' if pan < 0 else 'R'}{abs(pan):g}"
+
+
+def _pan_reached(reported: Any, value: int) -> bool:
+    """Whether a reported 0..127 pan is within one step of the value sent."""
+    if not isinstance(reported, (int, float)) or isinstance(reported, bool):
+        return False
+    return abs(reported - value) <= 1
+
+
 async def _apply_track(
     controller: BitwigOSCController, recipe: ResolvedRecipe
 ) -> _AppliedTrack:
@@ -2064,6 +2091,28 @@ async def _apply_track(
                 )
         except Exception as e:
             applied.problems.append(f"volume: {e}")
+
+    if recipe.pan is not None:
+        try:
+            value = _pan_to_value(recipe.pan)
+            address = f"/track/{index}/pan"
+            # Skipped only on an exact match. A value within a step confirms at once,
+            # as Bitwig may push nothing for so small a change
+            if controller.server.get_message(address) != value:
+                controller.client.set_track_pan(index, value)
+            if await _wait_for_value(
+                controller, address, lambda v: _pan_reached(v, value)
+            ):
+                if recipe.pan != 0:
+                    applied.done.append(f"pan {_pan_text(recipe.pan)}")
+            else:
+                reported = controller.server.get_message(address)
+                applied.problems.append(
+                    f"pan not confirmed: asked for {_pan_text(recipe.pan)}, "
+                    f"Bitwig last reported {reported}"
+                )
+        except Exception as e:
+            applied.problems.append(f"pan: {e}")
 
     for fx_name, db in recipe.sends.items():
         try:

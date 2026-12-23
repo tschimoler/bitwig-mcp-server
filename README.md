@@ -154,12 +154,13 @@ Set `BITWIG_MCP_RECIPES_PATH` to use a different file. Volumes and sends are in 
 (hard right), with 0 as centre.
 
 - **apply_recipe** (`name`, `slot?`, `label?`): Activate the instrument's template track
-  (found by name), then set its label, volume, sends and arm
+  (found by name), then set its label, volume, pan, sends and arm
 - **apply_session** (`name`, `new_project?`): Apply every recipe in a session, optionally
   in a new project, then disarm all tracks and arm those whose recipe says so
 
 Both need the actions `activate_track` uses; `apply_session` also needs action 9 (Global
-Arm Off). Neither sets pan yet. Running a recipe with a `label` renames the track, so
+Arm Off). A recipe's pan is set only when it gives one (a centre pan is still sent); a track
+whose recipe has no pan keeps its own. Running a recipe with a `label` renames the track, so
 applying it again won't find the template name.
 
 Activation is checked against Bitwig and retried once. A track that still isn't active
