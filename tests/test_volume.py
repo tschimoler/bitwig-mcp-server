@@ -82,7 +82,11 @@ def test_saved_table_round_trips():
     ],
 )
 async def test_set_track_volume_db(fake_table, asked, value, shown, expected):
-    controller = _controller_with_messages({"/track/1/volumeStr": shown})
+    messages = {"/track/1/volumeStr": "3.0 dB"}
+    controller = _controller_with_messages(messages)
+    controller.client.set_track_volume.side_effect = lambda *_: messages.update(
+        {"/track/1/volumeStr": shown}
+    )
 
     result = await execute_tool(
         controller, "set_track_volume", {"track_index": 1, "volume_db": asked}
@@ -95,7 +99,6 @@ async def test_set_track_volume_db(fake_table, asked, value, shown, expected):
 @pytest.mark.asyncio
 async def test_set_track_volume_db_unconfirmed(fake_table):
     controller = _controller_with_messages({"/track/1/volumeStr": "0.0 dB"})
-    controller.server.wait_until.return_value = False
 
     with patch("bitwig_mcp_server.mcp.tools.asyncio.sleep", AsyncMock()):
         result = await execute_tool(
@@ -146,20 +149,12 @@ async def test_track_reads_show_db(tool):
 
 
 @pytest.mark.asyncio
-async def test_set_track_volume_db_does_not_refresh_when_bitwig_pushes(fake_table):
-    """A refresh would delay the pushed value, so none is sent if it arrives."""
-    messages = {"/track/1/volumeStr": "0.0 dB"}
-    controller = _controller_with_messages(messages)
-
-    def push_arrives(condition, timeout):
-        messages["/track/1/volumeStr"] = "-12.1 dB"
-        return condition()
-
-    controller.server.wait_until.side_effect = push_arrives
+async def test_set_track_volume_db_already_there_sends_nothing(fake_table):
+    controller = _controller_with_messages({"/track/1/volumeStr": "-12.1 dB"})
 
     result = await execute_tool(
         controller, "set_track_volume", {"track_index": 1, "volume_db": -12}
     )
 
     assert result[0].text == "Track 1 volume -12.1 dB (asked for -12.0)"
-    controller.client.refresh.assert_not_called()
+    assert controller.client.method_calls == []

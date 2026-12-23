@@ -23,6 +23,10 @@ from .server import BitwigOSCServer
 
 logger = logging.getLogger(__name__)
 
+# The /refresh on connecting is the only full one: it seeds the cache
+_SEED_QUIET = 1.0
+_SEED_TIMEOUT = 15.0
+
 
 class BitwigOSCController:
     """Controller for bidirectional OSC communication with Bitwig Studio"""
@@ -123,12 +127,17 @@ class BitwigOSCController:
         # Send ping to check if Bitwig is responding
         try:
             # Request initial state from Bitwig
+            since = time.monotonic()
             self.client.refresh()
 
             # Wait for a response with timeout
             while time.time() - start_time < self.connection_timeout:
                 # Check if we've received any messages
                 if self.server.received_messages:
+                    # Let the rest arrive: tools read from the cache
+                    self.server.wait_for_quiet(
+                        since, quiet=_SEED_QUIET, timeout=_SEED_TIMEOUT
+                    )
                     return
 
                 # Wait a bit before checking again

@@ -27,7 +27,7 @@ def test_settings_defaults():
     assert settings.mcp_port == 8080
     assert settings.track_bank_size == 40
     assert settings.refresh_timeout == 5.0
-    assert settings.confirm_timeout == 5.0
+    assert settings.confirm_timeout == 10.0
 
 
 def test_track_bank_size_env_override():

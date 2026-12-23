@@ -84,8 +84,8 @@ async def test_read_resource_transport():
         # Read the resource
         result = await read_resource(controller, "bitwig://transport")
 
-        # Check that refresh was called
-        controller.client.refresh.assert_called_once()
+        # Resources answer from the cache
+        controller.client.refresh.assert_not_called()
 
         # Check that the mock function was called
         mock_read.assert_called_once_with(controller)
@@ -109,8 +109,8 @@ async def test_read_resource_tracks():
         # Read the resource
         result = await read_resource(controller, "bitwig://tracks")
 
-        # Check that refresh was called
-        controller.client.refresh.assert_called_once()
+        # Resources answer from the cache
+        controller.client.refresh.assert_not_called()
 
         # Check that the mock function was called
         mock_read.assert_called_once_with(controller)
@@ -134,8 +134,8 @@ async def test_read_resource_track():
         # Read the resource
         result = await read_resource(controller, "bitwig://track/1")
 
-        # Check that refresh was called
-        controller.client.refresh.assert_called_once()
+        # Resources answer from the cache
+        controller.client.refresh.assert_not_called()
 
         # Check that the mock function was called with correct track index
         mock_read.assert_called_once_with(controller, 1)
@@ -409,7 +409,7 @@ async def test_read_resource_track_sends():
 
         result = await read_resource(controller, "bitwig://track/1/sends")
 
-        controller.client.refresh.assert_called_once()
+        controller.client.refresh.assert_not_called()
         mock_read.assert_called_once_with(controller, 1)
         assert result == "Track sends info"
 
@@ -517,8 +517,8 @@ async def test_read_resource_device_siblings():
         # Read the resource
         result = await read_resource(controller, "bitwig://device/siblings")
 
-        # Check that refresh was called
-        controller.client.refresh.assert_called_once()
+        # Resources answer from the cache
+        controller.client.refresh.assert_not_called()
 
         # Check the result
         assert result == "Device siblings info"
@@ -541,8 +541,8 @@ async def test_read_resource_device_layers():
         # Read the resource
         result = await read_resource(controller, "bitwig://device/layers")
 
-        # Check that refresh was called
-        controller.client.refresh.assert_called_once()
+        # Resources answer from the cache
+        controller.client.refresh.assert_not_called()
 
         # Check the result
         assert result == "Device layers info"

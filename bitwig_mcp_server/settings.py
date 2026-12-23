@@ -56,17 +56,23 @@ class Settings(BaseSettings):
         default=40,
         ge=1,
         le=200,
-        description="Track bank page size configured in DrivenByMoss OSC settings",
+        description=(
+            "Track bank page size configured in DrivenByMoss OSC settings. Only used "
+            "until Bitwig has reported its tracks, which shows the real size"
+        ),
     )
 
     refresh_timeout: float = Field(
         default=5.0,
         gt=0,
-        description="Seconds to wait for Bitwig to resend its state after /refresh",
+        description=(
+            "Seconds to wait for Bitwig to answer a /refresh, and to report tracks "
+            "at startup and after opening a new project"
+        ),
     )
 
     confirm_timeout: float = Field(
-        default=5.0,
+        default=10.0,
         gt=0,
         description="Seconds to wait for Bitwig to confirm a change",
     )

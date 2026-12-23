@@ -20,6 +20,7 @@ from bitwig_mcp_server.mcp.resources import (
     _read_track_resource,
     _read_track_sends_resource,
     _read_tracks_resource,
+    track_bank_size,
 )
 from bitwig_mcp_server.osc.controller import BitwigOSCController
 from bitwig_mcp_server.osc.server import TRACK_BANK_ADDRESS
@@ -53,9 +54,9 @@ bank_lock = asyncio.Lock()
 _BANK_SWITCH_TIMEOUT = 10.0
 # Bitwig can silently drop a toggle or a change sent while it is still sending, so
 # the FX tools wait for this much silence first. A dump can pause for 0.5s
-_BANK_QUIET = 1.0
-_BANK_QUIET_TIMEOUT = 15.0
-_ECHO_TIMEOUT = 2.0  # An idle Bitwig reports a change well within this
+_QUIET = 1.0
+_QUIET_TIMEOUT = 15.0
+_PUSH_TIMEOUT = 2.0  # A change Bitwig is about to push arrives well within this
 _PROJECT_POLL = 1.0  # Between looks at a project that is still opening
 _ACTIVATE_CONFIRM_TIMEOUT = 5.0
 _ACTIVATE_RETRY_DELAY = 2.0
@@ -214,7 +215,7 @@ def get_bitwig_tools() -> List[Tool]:
         ),
         Tool(
             name="transport_play",
-            description="Toggle play/pause state of Bitwig",
+            description="Start playback in Bitwig and confirm that the transport is playing",
             inputSchema={
                 "type": "object",
                 "properties": {},
@@ -222,7 +223,7 @@ def get_bitwig_tools() -> List[Tool]:
         ),
         Tool(
             name="transport_stop",
-            description="Stop playback",
+            description="Stop playback and confirm that the transport stopped",
             inputSchema={
                 "type": "object",
                 "properties": {},
@@ -230,7 +231,10 @@ def get_bitwig_tools() -> List[Tool]:
         ),
         Tool(
             name="transport_record",
-            description="Start recording in the arranger",
+            description=(
+                "Start recording in the arranger: enables record and starts the "
+                "transport, then confirms both"
+            ),
             inputSchema={
                 "type": "object",
                 "properties": {},
@@ -1049,22 +1053,13 @@ def get_bitwig_tools() -> List[Tool]:
     ]
 
 
-# The last of a track's values in a /refresh: DrivenByMoss sends one track at a
-# time (fields, sends, clips, then the rest of the fields) in bank order
-_LAST_TRACK_FIELD = "recordQuantization"
 _STRAGGLER_DELAY = 0.05  # For messages still being handled on other threads
-
-# The least time between the first and second /refresh of a confirmation
-_FLAG_RETRY_DELAY = 1.0
-_VOLUME_PUSH_WAIT = 1.0  # A pushed volume change arrives well within this
-_ENGINE_RETRY_DELAY = 2.0  # The audio engine takes longer to start
 
 
 def _incomplete_note(controller: BitwigOSCController) -> str:
     """The note for a read that timed out, naming what Bitwig was still sending."""
-    timeout = get_settings().refresh_timeout
     note = (
-        f"\n\nNote: Bitwig was still sending updates after {timeout:g}s; "
+        f"\n\nNote: Bitwig was still sending updates after {_QUIET_TIMEOUT:g}s; "
         "this may be incomplete. Call again to re-check."
     )
     busy = controller.server.recent_addresses()
@@ -1074,171 +1069,206 @@ def _incomplete_note(controller: BitwigOSCController) -> str:
     return note
 
 
-async def _refresh_state(controller: BitwigOSCController) -> bool:
-    """Ask Bitwig to resend its full state and wait for it to finish arriving.
-
-    Returns False if Bitwig had not gone quiet before the wait timed out.
-    """
-    since = time.monotonic()
-    controller.client.refresh()
-    return await _wait_for_quiet(controller, since)
+# Bitwig pushes every change by itself, so the cache is the state. A /refresh
+# resends the whole bank, and everything else queues behind it in both
+# directions, so it is only for what has never arrived.
 
 
-async def _wait_for_quiet(controller: BitwigOSCController, since: float) -> bool:
-    return await asyncio.to_thread(
-        controller.server.wait_for_quiet,
-        since,
-        timeout=get_settings().refresh_timeout,
-    )
+async def _seed(controller: BitwigOSCController) -> bool:
+    """Ask for the full state and wait until Bitwig has finished sending it.
 
-
-def _last_refreshed_track(
-    controller: BitwigOSCController, since: float
-) -> Optional[int]:
-    """The last track to read, once a refresh has delivered all the tracks.
-
-    That is the track before the first one reported as non-existent, or else the
-    last one in the bank. None while tracks are still arriving.
+    Returns False if Bitwig didn't answer, or was still sending when the wait timed
+    out.
     """
     server = controller.server
-    bank_size = get_settings().track_bank_size
-    for i in range(1, bank_size + 1):
-        address = f"/track/{i}/exists"
-        if server.received_since(address, since) and server.get_message(address) in (
-            0,
-            False,
-        ):
-            return i - 1
-    if server.received_since(f"/track/{bank_size}/{_LAST_TRACK_FIELD}", since):
-        return bank_size
-    return None
-
-
-async def _refresh_tracks(controller: BitwigOSCController) -> tuple[bool, int]:
-    """Refresh and wait only until every existing track has arrived.
-
-    Returns:
-        Whether the data arrived in time, and the last track index to read. Slots
-        past it may still hold values from before the refresh.
-    """
     since = time.monotonic()
     controller.client.refresh()
-    settled = await asyncio.to_thread(
-        controller.server.wait_until,
-        lambda: _last_refreshed_track(controller, since) is not None,
+    # Give up early if nothing comes back, e.g. while the receive port is taken
+    if not await _wait_until(
+        controller,
+        lambda: server.last_state_change > since,
         get_settings().refresh_timeout,
-    )
-    if settled:
-        await asyncio.to_thread(time.sleep, _STRAGGLER_DELAY)
-    else:
-        settled = await _wait_for_quiet(controller, since)
-    last = _last_refreshed_track(controller, since)
-    return settled, get_settings().track_bank_size if last is None else last
-
-
-async def _refresh_track(controller: BitwigOSCController, track_index: int) -> bool:
-    """Refresh and wait only until one track has arrived.
-
-    Returns False if it did not arrive and Bitwig did not go quiet either.
-    """
-    if track_index > get_settings().track_bank_size:
-        return await _refresh_state(controller)
-
-    since = time.monotonic()
-    controller.client.refresh()
-    arrived = await asyncio.to_thread(
-        controller.server.wait_for_address,
-        f"/track/{track_index}/{_LAST_TRACK_FIELD}",
+    ):
+        return False
+    return await asyncio.to_thread(
+        server.wait_for_quiet,
         since,
-        get_settings().refresh_timeout,
+        quiet=_QUIET,
+        timeout=_QUIET_TIMEOUT,
     )
-    if arrived:
-        await asyncio.to_thread(time.sleep, _STRAGGLER_DELAY)
+
+
+async def _ensure_received(controller: BitwigOSCController, address: str) -> bool:
+    """Seed the cache if an address has never arrived.
+
+    Returns False if a seed was needed and didn't finish in time.
+    """
+    if controller.server.get_message(address) is not None:
         return True
-    return await _wait_for_quiet(controller, since)
+    return await _seed(controller)
 
 
-async def _confirm_value(
+async def _wait_until(
+    controller: BitwigOSCController, condition: Callable[[], bool], timeout: float
+) -> bool:
+    """Wait for pushed updates to make a condition on the cache true."""
+    return await asyncio.to_thread(controller.server.wait_until, condition, timeout)
+
+
+async def _wait_for_value(
     controller: BitwigOSCController,
     address: str,
     predicate: Callable[[Any], bool],
-    refreshed_address: str,
-    retry_delay: float,
     timeout: Optional[float] = None,
 ) -> bool:
-    """Wait up to `timeout` (default confirm_timeout) for an address to satisfy a predicate.
-
-    Bitwig does not always push a change by itself, so ask with /refresh. Each
-    refresh floods for seconds and delays the updates queued behind it, so send
-    one, and a second only if the first was answered without the new value.
-
-    Args:
-        refreshed_address: Arrives once a refresh has delivered `address`
-        retry_delay: The least time between the two refreshes
-
-    A cached value that already matches confirms at once, without hearing from
-    Bitwig (e.g. disarming a track last seen as not armed).
-    """
-    server = controller.server
-
-    def matches() -> bool:
-        return predicate(server.get_message(address))
-
-    deadline = time.monotonic() + (timeout or get_settings().confirm_timeout)
-
-    async def wait(condition: Callable[[], bool], until: float) -> None:
-        timeout = max(0.0, min(until, deadline) - time.monotonic())
-        await asyncio.to_thread(server.wait_until, condition, timeout)
-
-    if matches():
-        return True
-
-    since = time.monotonic()
-    controller.client.refresh()
-    await wait(
-        lambda: matches() or server.received_since(refreshed_address, since), deadline
+    """Wait up to `timeout` (default confirm_timeout) for Bitwig to push a value."""
+    return await asyncio.to_thread(
+        controller.server.wait_for_value,
+        address,
+        predicate,
+        timeout or get_settings().confirm_timeout,
     )
-    if not matches():
-        # The refresh may have been answered before Bitwig applied the change
-        await wait(matches, since + retry_delay)
-        if not matches() and time.monotonic() < deadline:
-            controller.client.refresh()
-            await wait(matches, deadline)
-    return matches()
 
 
-async def _confirm_track_flag(
+async def _write(
     controller: BitwigOSCController,
-    track_index: int,
-    flag: str,
-    expected: bool,
+    address: str,
+    predicate: Callable[[Any], bool],
+    send: Callable[[], None],
     timeout: Optional[float] = None,
 ) -> bool:
-    """Wait for Bitwig to report a track's on/off flag as the expected value."""
-    return await _confirm_value(
-        controller,
-        f"/track/{track_index}/{flag}",
-        lambda v: v is not None and bool(v) == expected,
-        f"/track/{track_index}/{_LAST_TRACK_FIELD}",
-        _FLAG_RETRY_DELAY,
-        timeout,
-    )
+    """Send a command unless the cache already shows its result, then confirm it.
+
+    Sending nothing on a match matters: several commands are toggles, and Bitwig
+    pushes nothing for a value that doesn't change. A command that isn't confirmed
+    is not sent again, as it may still take effect.
+    """
+    await _ensure_received(controller, address)
+    if predicate(controller.server.get_message(address)):
+        return True
+    send()
+    return await _wait_for_value(controller, address, predicate, timeout)
+
+
+def _is_flag(expected: bool) -> Callable[[Any], bool]:
+    return lambda v: v is not None and bool(v) == expected
+
+
+def _last_track(controller: BitwigOSCController) -> int:
+    """The track before the first slot reported empty, else the last in the bank."""
+    bank_size = track_bank_size(controller)
+    for i in range(1, bank_size + 1):
+        if controller.server.get_message(f"/track/{i}/exists") in (0, False):
+            return i - 1
+    return bank_size
 
 
 def _unconfirmed_text(track_index: int, command: str) -> str:
     timeout = get_settings().confirm_timeout
     return (
         f"Track {track_index} {command} sent, but Bitwig did not confirm within "
-        f"{timeout:g}s. The track may be inactive (e.g. in a deactivated group) "
-        "or Bitwig is lagging."
+        f"{timeout:g}s. It may still take effect, so check the track before "
+        "retrying. The track may be inactive (e.g. in a deactivated group) or "
+        "Bitwig is lagging."
     )
+
+
+# ---- transport
+
+
+async def _read_transport(
+    controller: BitwigOSCController,
+) -> Optional[tuple[bool, bool]]:
+    """Whether Bitwig is playing and whether record is on, or None if unknown."""
+    await _ensure_received(controller, "/play")
+    await _ensure_received(controller, "/record")
+    playing = controller.server.get_message("/play")
+    recording = controller.server.get_message("/record")
+    if playing is None or recording is None:
+        return None
+    return bool(playing), bool(recording)
+
+
+_NO_TRANSPORT_STATE = (
+    "Bitwig did not report the transport state, so nothing was sent. "
+    "Check that Bitwig is running with the DrivenByMoss OSC extension."
+)
+_CHECK_TRANSPORT = (
+    ". The command was sent and may still take effect, so check the transport "
+    "before retrying: sending it again could undo it."
+)
+
+
+async def _transport_play(controller: BitwigOSCController) -> str:
+    state = await _read_transport(controller)
+    if state is None:
+        return _NO_TRANSPORT_STATE
+    playing, _ = state
+    if playing:
+        return "Transport is already playing"
+    controller.client.play(True)
+    if not await _wait_for_value(controller, "/play", _is_flag(True)):
+        return (
+            "Play sent, but Bitwig did not confirm that the transport is playing"
+            + _CHECK_TRANSPORT
+        )
+    return "Transport playing"
+
+
+async def _transport_stop(controller: BitwigOSCController) -> str:
+    state = await _read_transport(controller)
+    if state is None:
+        return _NO_TRANSPORT_STATE
+    playing, recording = state
+    if playing:
+        # Not /stop, which rewinds to the start if the transport is not playing
+        controller.client.play(False)
+        if not await _wait_for_value(controller, "/play", _is_flag(False)):
+            return (
+                "Stop sent, but Bitwig did not confirm that the transport stopped"
+                + _CHECK_TRANSPORT
+            )
+        if recording:
+            # Bitwig turns arranger record off on stop, and may push that after /play
+            if await _wait_for_value(
+                controller, "/record", _is_flag(False), _PUSH_TIMEOUT
+            ):
+                return "Transport stopped, record off"
+    text = "Transport stopped" if playing else "Transport was not playing"
+    if recording:
+        text += ". Record is still on, so playing again will record"
+    return text
+
+
+async def _transport_record(controller: BitwigOSCController) -> str:
+    state = await _read_transport(controller)
+    if state is None:
+        return _NO_TRANSPORT_STATE
+    playing, recording = state
+    # Record first, so that nothing plays before it is on. /record is a toggle.
+    if not recording:
+        controller.client.record()
+    if not playing:
+        controller.client.play(True)
+
+    record_on = await _wait_for_value(controller, "/record", _is_flag(True))
+    is_playing = await _wait_for_value(controller, "/play", _is_flag(True))
+    if record_on and is_playing:
+        return "Recording: record on, transport playing"
+    record_text = "record on" if record_on else "Bitwig did not confirm record on"
+    play_text = (
+        "transport playing"
+        if is_playing
+        else "Bitwig did not confirm the transport playing"
+    )
+    return f"Recording not confirmed: {record_text}, {play_text}{_CHECK_TRANSPORT}"
 
 
 def _on_fx_bank(controller: BitwigOSCController) -> bool:
     """Whether the track bank is on the effect tracks, as far as we can tell.
 
-    A /refresh sends the track data before the flag, so effect tracks under
-    /track/ count too.
+    Bitwig sends the track data before the flag, so effect tracks under /track/
+    count too.
     """
     server = controller.server
     return (
@@ -1249,53 +1279,26 @@ def _on_fx_bank(controller: BitwigOSCController) -> bool:
 async def _settle(controller: BitwigOSCController) -> None:
     """Wait until Bitwig has stopped sending."""
     server = controller.server
-    await asyncio.to_thread(
-        server.wait_until,
-        lambda: time.monotonic() - server.last_state_change >= _BANK_QUIET,
-        _BANK_QUIET_TIMEOUT,
-    )
-
-
-async def _refresh_fully(controller: BitwigOSCController) -> bool:
-    """Ask for the full state and wait until Bitwig has finished sending it.
-
-    Returns False if Bitwig was still sending when the wait timed out.
-    """
-    since = time.monotonic()
-    controller.client.refresh()
-    return await asyncio.to_thread(
-        controller.server.wait_for_quiet,
-        since,
-        quiet=_BANK_QUIET,
-        timeout=_BANK_QUIET_TIMEOUT,
+    await _wait_until(
+        controller,
+        lambda: time.monotonic() - server.last_state_change >= _QUIET,
+        _QUIET_TIMEOUT,
     )
 
 
 async def _switch_bank(controller: BitwigOSCController, to_fx: bool) -> bool:
     """Toggle the track bank and wait for Bitwig to report the new state.
 
-    The flag arrives after the track data, so what was filed during the switch
-    can't be trusted: callers must clear it and refresh.
+    The flag arrives after the values that differ between the banks, and the server
+    then files the whole bank under its new names.
     """
     server = controller.server
-
-    async def reported() -> bool:
-        return await asyncio.to_thread(
-            server.wait_for_value,
-            TRACK_BANK_ADDRESS,
-            lambda v: v is not None and bool(v) == to_fx,
-            _BANK_SWITCH_TIMEOUT,
-        )
-
-    await _settle(controller)
     # Forget the old flag so that only a new report confirms the switch
     server.received_messages.pop(TRACK_BANK_ADDRESS, None)
     controller.client.toggle_track_bank()
-    confirmed = await reported()
-    if not confirmed:
-        # The report may have been lost; /refresh sends the flag again
-        await _refresh_fully(controller)
-        confirmed = await reported()
+    confirmed = await _wait_for_value(
+        controller, TRACK_BANK_ADDRESS, _is_flag(to_fx), _BANK_SWITCH_TIMEOUT
+    )
     if confirmed:
         await asyncio.to_thread(time.sleep, _STRAGGLER_DELAY)
     return confirmed
@@ -1309,11 +1312,11 @@ async def _resync_tracks(controller: BitwigOSCController) -> bool:
     controller.server.fx_bank_active = None
     controller.server.clear_prefix("/track/")
     controller.server.clear_prefix("/fxtrack/")
-    return await _refresh_state(controller)
+    return await _seed(controller)
 
 
 async def _leave_fx_bank(controller: BitwigOSCController) -> None:
-    """Switch back to the instrument tracks and reload them.
+    """Switch back to the instrument tracks.
 
     Raises:
         RuntimeError: If Bitwig doesn't confirm the switch
@@ -1325,8 +1328,6 @@ async def _leave_fx_bank(controller: BitwigOSCController) -> None:
             "bank may still be on FX tracks: check it in Bitwig before using track "
             "tools."
         )
-    controller.server.clear_prefix("/track/")
-    await _refresh_fully(controller)
 
 
 @asynccontextmanager
@@ -1337,25 +1338,24 @@ async def fx_bank(controller: BitwigOSCController) -> AsyncIterator[bool]:
     still sent to /track/{n}/...
 
     Yields:
-        False if Bitwig was still sending when the refresh wait timed out
+        False if the FX tracks had to be asked for and didn't all arrive in time
 
     Raises:
         RuntimeError: If Bitwig doesn't confirm a switch
     """
     async with bank_lock:
         if _on_fx_bank(controller):
-            controller.server.fx_bank_active = True
+            controller.server.show_bank(True)
         elif not await _switch_bank(controller, to_fx=True):
             await _resync_tracks(controller)
             # The toggle may have worked and only the report got lost
             if _on_fx_bank(controller):
-                controller.server.fx_bank_active = True
+                controller.server.show_bank(True)
                 await _leave_fx_bank(controller)
             raise RuntimeError("Bitwig did not confirm the switch to the FX tracks")
 
         try:
-            controller.server.clear_prefix("/fxtrack/")
-            yield await _refresh_fully(controller)
+            yield await _ensure_received(controller, "/fxtrack/1/exists")
         finally:
             await _leave_fx_bank(controller)
 
@@ -1377,7 +1377,7 @@ def _fx_track_indices(controller: BitwigOSCController) -> List[int]:
     """The effect tracks cached by the current fx_bank block."""
     get = controller.server.get_message
     indices: List[int] = []
-    for i in range(1, get_settings().track_bank_size + 1):
+    for i in range(1, track_bank_size(controller) + 1):
         prefix = f"/fxtrack/{i}/"
         # The type check guards against instrument tracks, should the bank not
         # be where we think it is
@@ -1416,22 +1416,6 @@ def _read_fx_tracks(controller: BitwigOSCController) -> str:
     return "FX Tracks:\n\n" + "\n\n".join(tracks)
 
 
-async def _confirm_fx_value(
-    controller: BitwigOSCController,
-    fx_index: int,
-    field: str,
-    predicate: Callable[[Any], bool],
-) -> bool:
-    server = controller.server
-    address = f"/fxtrack/{fx_index}/{field}"
-    if await asyncio.to_thread(
-        server.wait_for_value, address, predicate, _ECHO_TIMEOUT
-    ):
-        return True
-    await _refresh_fully(controller)
-    return predicate(server.get_message(address))
-
-
 async def _execute_fx_tool(
     controller: BitwigOSCController, name: str, arguments: Dict[str, Any]
 ) -> str:
@@ -1457,26 +1441,21 @@ async def _execute_fx_tool(
 
         async with fx_bank(controller):
             _require_fx_track(controller, fx_index)
-            controller.client.set_track_volume(fx_index, volume)
             # Bitwig reports whole numbers, and 127 at most
-            confirmed = await _confirm_fx_value(
+            confirmed = await _write(
                 controller,
-                fx_index,
-                "volume",
+                f"/fxtrack/{fx_index}/volume",
                 lambda v: v is not None and abs(v - volume) < 1,
+                lambda: controller.client.set_track_volume(fx_index, volume),
             )
         done = f"FX track {fx_index} volume set to {volume}"
     else:
         async with fx_bank(controller):
             _require_fx_track(controller, fx_index)
-            muted = bool(controller.server.get_message(f"/fxtrack/{fx_index}/mute"))
+            address = f"/fxtrack/{fx_index}/mute"
+            muted = bool(controller.server.get_message(address))
             controller.client.toggle_track_mute(fx_index)
-            confirmed = await _confirm_fx_value(
-                controller,
-                fx_index,
-                "mute",
-                lambda v: v is not None and bool(v) != muted,
-            )
+            confirmed = await _wait_for_value(controller, address, _is_flag(not muted))
         done = f"FX track {fx_index} {'unmuted' if muted else 'muted'}"
 
     if confirmed:
@@ -1484,7 +1463,7 @@ async def _execute_fx_tool(
     command = "volume" if name == "set_fx_track_volume" else "mute toggle"
     return (
         f"FX track {fx_index} {command} sent, but Bitwig did not confirm it. "
-        "Check with list_fx_tracks."
+        "It may still take effect: check with list_fx_tracks before retrying."
     )
 
 
@@ -1499,14 +1478,8 @@ def _fader_value(name: str, value: Any) -> float:
     return min(value, 127)
 
 
-async def _write_level(
-    controller: BitwigOSCController,
-    address: str,
-    write: Callable[[], None],
-    expected: float,
-    track_index: int,
-) -> bool:
-    """Send a level and wait for Bitwig to show the expected dB at `address`."""
+def _shows_level(expected: float) -> Callable[[Any], bool]:
+    """Whether a volumeStr value is the expected dB."""
 
     def shows_expected(text: Any) -> bool:
         try:
@@ -1514,21 +1487,17 @@ async def _write_level(
         except ValueError:
             return False
 
-    write()
-    # Bitwig pushes level changes by itself. Refreshing straight away would queue
-    # that update behind the refresh flood, so only refresh if it doesn't come.
-    await asyncio.to_thread(
-        controller.server.wait_until,
-        lambda: shows_expected(controller.server.get_message(address)),
-        _VOLUME_PUSH_WAIT,
-    )
-    return await _confirm_value(
-        controller,
-        address,
-        shows_expected,
-        f"/track/{track_index}/{_LAST_TRACK_FIELD}",
-        _FLAG_RETRY_DELAY,
-    )
+    return shows_expected
+
+
+async def _write_level(
+    controller: BitwigOSCController,
+    address: str,
+    write: Callable[[], None],
+    expected: float,
+) -> bool:
+    """Set a level and wait for Bitwig to show the expected dB at `address`."""
+    return await _write(controller, address, _shows_level(expected), write)
 
 
 async def _set_track_volume_db(
@@ -1551,7 +1520,6 @@ async def _set_track_volume_db(
         address,
         lambda: controller.client.set_track_volume(track_index, value),
         expected,
-        track_index,
     ):
         return (
             f"Track {track_index} volume {format_db(expected)} dB "
@@ -1607,24 +1575,23 @@ async def _check_levels(
         )
 
     if indices is None:
-        # Only finding the armed tracks needs fresh state
-        settled, last = await _refresh_tracks(controller)
+        settled = await _ensure_received(controller, "/track/1/exists")
         indices = [
-            i for i in range(1, last + 1) if exists(i) and get(f"/track/{i}/recarm")
+            i
+            for i in range(1, _last_track(controller) + 1)
+            if exists(i) and get(f"/track/{i}/recarm")
         ]
         if not indices:
             text = "No armed tracks to check"
             return text if settled else text + _incomplete_note(controller)
     else:
         indices = list(dict.fromkeys(indices))
-        # Just after connecting, the cache may not hold every track yet
-        last = None
-        if not all(exists(i) for i in indices):
-            settled, last = await _refresh_tracks(controller)
-        # A short read means the slots after it don't exist
-        short = last is not None and last < get_settings().track_bank_size
+        # A slot Bitwig reported as empty has a name of "", not None
+        bank_size = track_bank_size(controller)
+        if any(i <= bank_size and get(f"/track/{i}/name") is None for i in indices):
+            settled = await _seed(controller)
         for i in indices:
-            if (short and i > last) or not exists(i):
+            if not exists(i):
                 raise ValueError(f"Track {i} not found")
 
     controller.server.start_meter_capture()
@@ -1717,7 +1684,9 @@ async def _set_track_active(
             # Selecting a missing track does nothing, so the action would hit
             # whichever track was selected before
             if not exists():
-                await _refresh_track(controller, track_index)
+                await _ensure_received(controller, f"/track/{track_index}/name")
+                # Showing the hidden tracks can still be moving others into place
+                await _wait_until(controller, exists, _PUSH_TIMEOUT)
                 if not exists():
                     raise ValueError(f"Track {track_index} not found")
             # Read now: the index only means this track while all are showing
@@ -1726,9 +1695,11 @@ async def _set_track_active(
             if not active:
                 # Selecting can arm a track, and arm can't be cleared once it's
                 # deactivated
+                # Sent even if the cache says disarmed, as the arm that selecting
+                # caused may not have been reported yet
                 controller.client.set_track_record_arm(track_index, False)
-                if not await _confirm_track_flag(
-                    controller, track_index, "recarm", False
+                if not await _wait_for_value(
+                    controller, f"/track/{track_index}/recarm", _is_flag(False)
                 ):
                     raise ValueError(
                         f"Bitwig didn't confirm that track {track_index} is disarmed, "
@@ -1753,23 +1724,12 @@ async def _set_track_active(
 
 
 async def _wait_for_first_track(controller: BitwigOSCController) -> bool:
-    """Refresh and wait until track 1 has arrived and exists.
-
-    Bitwig can still be loading tracks after it reports a new project, and only
-    sends values that changed, so ask and then wait.
-    """
-    server = controller.server
-    since = time.monotonic()
-    controller.client.refresh()
-    arrived = await asyncio.to_thread(
-        server.wait_until,
-        lambda: server.received_since(f"/track/1/{_LAST_TRACK_FIELD}", since)
-        and bool(server.get_message("/track/1/exists")),
+    """Wait until track 1 exists: Bitwig can still be loading a new project."""
+    return await _wait_until(
+        controller,
+        lambda: bool(controller.server.get_message("/track/1/exists")),
         get_settings().refresh_timeout,
     )
-    if arrived:
-        await asyncio.to_thread(time.sleep, _STRAGGLER_DELAY)
-    return arrived
 
 
 async def _new_project(controller: BitwigOSCController) -> str:
@@ -1786,10 +1746,8 @@ async def _new_project(controller: BitwigOSCController) -> str:
     old = server.get_message("/project/name")
     if old is None:
         # Without the current name, any reply would look like a new project
-        await _refresh_state(controller)
+        await _seed(controller)
         old = server.get_message("/project/name")
-    # A late reply to an earlier /refresh would look like the new project's name
-    await _settle(controller)
 
     def reported() -> bool:
         # The cached name can be stale, so the new one may not differ from it
@@ -1807,48 +1765,20 @@ async def _new_project(controller: BitwigOSCController) -> str:
             f"{timeout:g}s. Check that DrivenByMoss Action {slot} is set to Bitwig's "
             "New project action."
         )
-    named_at = server.received_at.get("/project/name", since)
 
     # The name can arrive first, with the old project's engine state still cached
-    await asyncio.to_thread(server.wait_for_quiet, since)
+    await asyncio.to_thread(
+        server.wait_for_quiet, since, quiet=_QUIET, timeout=settings.refresh_timeout
+    )
     name = server.get_message("/project/name")
-    if not server.received_since("/project/engine", named_at):
-        # Bitwig only sends changes, so an unchanged engine state has to be asked for
-        refreshed = time.monotonic()
-        controller.client.refresh()
-        await asyncio.to_thread(
-            server.wait_for_address,
-            "/project/engine",
-            refreshed,
-            settings.refresh_timeout,
-        )
-        await _wait_for_quiet(controller, refreshed)
 
     engine_on = bool(server.get_message("/project/engine"))
     if not engine_on:
-        sent = time.monotonic()
         if engine_slot:
             controller.client.run_action(engine_slot)
         else:
             controller.client.set_audio_engine(True)
-        # Only a value newer than the action says whether it worked
-        engine_on = await asyncio.to_thread(
-            server.wait_until,
-            lambda: server.received_since("/project/engine", sent)
-            and bool(server.get_message("/project/engine")),
-            timeout,
-        )
-        if not engine_on:
-            # Bitwig does not always push a change by itself
-            refreshed = time.monotonic()
-            controller.client.refresh()
-            await asyncio.to_thread(
-                server.wait_for_address,
-                "/project/engine",
-                refreshed,
-                settings.refresh_timeout,
-            )
-            engine_on = bool(server.get_message("/project/engine"))
+        engine_on = await _wait_for_value(controller, "/project/engine", bool, timeout)
 
     engine = "on" if engine_on else "still off. Turn it on in Bitwig."
     text = f'New project "{name}" opened from the template. Audio engine: {engine}'
@@ -1876,8 +1806,8 @@ async def _find_track(controller: BitwigOSCController, track_name: str) -> int:
     Raises:
         ValueError: If there is no such track, or more than one
     """
-    settled, last = await _refresh_tracks(controller)
-    names = _track_names(controller, last)
+    settled = await _ensure_received(controller, "/track/1/exists")
+    names = _track_names(controller, _last_track(controller))
     found = [i for i, name in names.items() if name == track_name]
     if len(found) == 1:
         return found[0]
@@ -1908,8 +1838,10 @@ async def _find_send(
         ]
 
     if fx_name not in names():
+        if None in names()[: track_bank_size(controller)]:
+            await _seed(controller)
         # A track's sends can arrive after the rest of it
-        await _refresh_fully(controller)
+        await _wait_until(controller, lambda: fx_name in names(), _PUSH_TIMEOUT)
     found = names()
     if fx_name not in found:
         seen = ", ".join(f'"{name}"' for name in found if name) or "none"
@@ -1922,30 +1854,23 @@ async def _set_send_enabled(
 ) -> bool:
     """Bring a send to the wanted state and wait for Bitwig to confirm it.
 
-    DrivenByMoss can only toggle a send, so read its state fresh and toggle only
-    if it differs.
+    DrivenByMoss can only toggle a send, so toggle only if the state differs.
 
     Raises:
         ValueError: If Bitwig reports no state for the send, so nothing was sent
     """
     address = f"/track/{track_index}/send/{send}/activated"
-    await _refresh_fully(controller)
-    current = controller.server.get_message(address)
-    if current is None:
+    await _ensure_received(controller, address)
+    if controller.server.get_message(address) is None:
         raise ValueError(
             f"Bitwig hasn't reported send {send} of track {track_index}, "
             "so it was not changed"
         )
-    if bool(current) == enabled:
-        return True
-
-    controller.client.toggle_track_send_enabled(track_index, send)
-    return await _confirm_value(
+    return await _write(
         controller,
         address,
-        lambda v: v is not None and bool(v) == enabled,
-        f"/track/{track_index}/{_LAST_TRACK_FIELD}",
-        _FLAG_RETRY_DELAY,
+        _is_flag(enabled),
+        lambda: controller.client.toggle_track_send_enabled(track_index, send),
     )
 
 
@@ -1961,13 +1886,15 @@ async def _apply_send(
     prefix = f"/track/{track_index}/send/{send}"
     value = send_db_to_value(db)
     expected = load_volume_table(send=True)[value]
+    await _ensure_received(controller, f"{prefix}/volumeStr")
+    before = controller.server.get_message(f"{prefix}/volumeStr")
+    changes_level = before is not None and not _shows_level(expected)(before)
 
     if not await _write_level(
         controller,
         f"{prefix}/volumeStr",
         lambda: controller.client.set_track_send_volume(track_index, send, value),
         expected,
-        track_index,
     ):
         reported = controller.server.get_message(f"{prefix}/volumeStr")
         problem = (
@@ -1976,21 +1903,25 @@ async def _apply_send(
         )
         return f"{fx_name} level unconfirmed", [problem]
 
-    # Changing the level of a disabled send already enables it
-    if not await _set_send_enabled(controller, track_index, send, True):
+    if changes_level:
+        # Changing the level of a disabled send enables it. Only wait for that:
+        # toggling before it is reported would switch the send off again.
+        enabled = await _wait_for_value(
+            controller, f"{prefix}/activated", _is_flag(True)
+        )
+    else:
+        enabled = await _set_send_enabled(controller, track_index, send, True)
+    if not enabled:
         problem = f"Bitwig didn't confirm the {fx_name} send is enabled"
         return f"{fx_name} {format_db(expected)} dB", [problem]
     return f"{fx_name} {format_db(expected)} dB", []
 
 
 async def _confirm_active(controller: BitwigOSCController, track_index: int) -> bool:
-    # A retry delay as long as the timeout means only one /refresh
-    return await _confirm_value(
+    return await _wait_for_value(
         controller,
         f"/track/{track_index}/activated",
         bool,
-        f"/track/{track_index}/{_LAST_TRACK_FIELD}",
-        _ACTIVATE_CONFIRM_TIMEOUT,
         _ACTIVATE_CONFIRM_TIMEOUT,
     )
 
@@ -2011,6 +1942,7 @@ async def _activate_confirmed(
     address = f"/track/{track_index}/activated"
     get = controller.server.get_message
     arguments = {"track_index": track_index}
+    await _ensure_received(controller, address)
     # An active track must not reach the retry: it would look like proof of showing
     if get(address):
         return True
@@ -2020,7 +1952,6 @@ async def _activate_confirmed(
         return True
 
     await asyncio.sleep(_ACTIVATE_RETRY_DELAY)
-    await _settle(controller)
     if get(address):
         return True
 
@@ -2035,7 +1966,6 @@ async def _activate_confirmed(
             await asyncio.sleep(get_settings().hide_tracks_delay)
             controller.client.run_action(_TOGGLE_DEACTIVATED_TRACKS_SLOT)
             return True
-        await _settle(controller)
 
     await _set_track_active(controller, arguments, active=True)
     return await _confirm_active(controller, track_index)
@@ -2083,16 +2013,15 @@ async def _rename_applied(
 ) -> None:
     """Rename a recipe's track and note the name Bitwig shows for it."""
     address = f"/track/{applied.index}/name"
-    controller.client.rename_track(applied.index, label)
-    if not await _confirm_value(
-        controller,
-        address,
-        lambda v: v is not None and _plain_name(v) == _plain_name(label),
-        f"/track/{applied.index}/{_LAST_TRACK_FIELD}",
-        _FLAG_RETRY_DELAY,
-    ):
-        applied.problems.append(f'Bitwig didn\'t confirm the rename to "{label}"')
-        return
+    if controller.server.get_message(address) != label:
+        controller.client.rename_track(applied.index, label)
+        if not await _wait_for_value(
+            controller,
+            address,
+            lambda v: v is not None and _plain_name(v) == _plain_name(label),
+        ):
+            applied.problems.append(f'Bitwig didn\'t confirm the rename to "{label}"')
+            return
 
     applied.name = str(controller.server.get_message(address))
     shown = "" if applied.name == label else f' to "{applied.name}"'
@@ -2131,8 +2060,6 @@ async def _apply_track(
         ValueError, RuntimeError: If the track can't be found or activated
     """
     index = await _find_track(controller, recipe.track)
-    # Bitwig can drop the toggle that shows hidden tracks while it is still sending
-    await _settle(controller)
     applied = _AppliedTrack(recipe, index)
     applied.active = await _activate_confirmed(controller, index)
     if applied.active:
@@ -2144,7 +2071,6 @@ async def _apply_track(
             f"showing: run_action {_TOGGLE_DEACTIVATED_TRACKS_SLOT} toggles them"
             + (", and it wasn't armed" if recipe.arm else "")
         )
-    await _settle(controller)
 
     if recipe.volume_db is not None:
         try:
@@ -2155,7 +2081,6 @@ async def _apply_track(
                 f"/track/{index}/volumeStr",
                 lambda: controller.client.set_track_volume(index, value),
                 expected,
-                index,
             ):
                 applied.done.append(f"volume {format_db(expected)} dB")
             else:
@@ -2171,19 +2096,12 @@ async def _apply_track(
         try:
             value = _pan_to_value(recipe.pan)
             address = f"/track/{index}/pan"
-            # As with volume: Bitwig pushes the change, and a refresh only if it doesn't
-            controller.client.set_track_pan(index, value)
-            await asyncio.to_thread(
-                controller.server.wait_until,
-                lambda: _pan_reached(controller.server.get_message(address), value),
-                _VOLUME_PUSH_WAIT,
-            )
-            if await _confirm_value(
-                controller,
-                address,
-                lambda v: _pan_reached(v, value),
-                f"/track/{index}/{_LAST_TRACK_FIELD}",
-                _FLAG_RETRY_DELAY,
+            # Skipped only on an exact match. A value within a step confirms at once,
+            # as Bitwig may push nothing for so small a change
+            if controller.server.get_message(address) != value:
+                controller.client.set_track_pan(index, value)
+            if await _wait_for_value(
+                controller, address, lambda v: _pan_reached(v, value)
             ):
                 if recipe.pan != 0:
                     applied.done.append(f"pan {_pan_text(recipe.pan)}")
@@ -2204,8 +2122,7 @@ async def _apply_track(
         except Exception as e:
             applied.problems.append(f"send to {fx_name}: {e}")
 
-    # Last, because a rename makes Bitwig resend the track's data, and that holds up
-    # the reports the steps above wait for
+    # Last, so that the steps above can report the track by the name it was found by
     if recipe.label is not None:
         try:
             await _rename_applied(controller, applied, recipe.label)
@@ -2217,20 +2134,13 @@ async def _apply_track(
 
 async def _arm_track(controller: BitwigOSCController, applied: _AppliedTrack) -> None:
     try:
-        controller.client.set_track_record_arm(applied.index, True)
-        armed = await _confirm_track_flag(
+        armed = await _write(
             controller,
-            applied.index,
-            "recarm",
-            True,
+            f"/track/{applied.index}/recarm",
+            _is_flag(True),
+            lambda: controller.client.set_track_record_arm(applied.index, True),
             get_settings().arm_confirm_timeout,
         )
-        if not armed:
-            # Bitwig can report arm late, so look once more before calling it failed
-            await _refresh_fully(controller)
-            armed = bool(
-                controller.server.get_message(f"/track/{applied.index}/recarm")
-            )
         if armed:
             applied.done.append("armed")
         else:
@@ -2288,19 +2198,24 @@ async def _disarm_all(controller: BitwigOSCController) -> List[str]:
     Returns:
         What went wrong
     """
+    get = controller.server.get_message
+
+    def armed() -> List[str]:
+        return [
+            f'{i} "{get(f"/track/{i}/name")}"'
+            for i in range(1, track_bank_size(controller) + 1)
+            if get(f"/track/{i}/exists") not in (0, False) and get(f"/track/{i}/recarm")
+        ]
+
+    # Let arm changes still on their way arrive, before and after the action
     await _settle(controller)
     controller.client.run_action(_GLOBAL_ARM_OFF_SLOT)
     await _settle(controller)
-    # Read the arm states afresh, so a stale "armed" can't confirm the arming below
-    await _refresh_fully(controller)
-    get = controller.server.get_message
-    armed = [
-        f'{i} "{get(f"/track/{i}/name")}"'
-        for i in range(1, get_settings().track_bank_size + 1)
-        if get(f"/track/{i}/exists") not in (0, False) and get(f"/track/{i}/recarm")
-    ]
-    if armed:
-        return [f"still armed after Global Arm Off: {', '.join(armed)}"]
+    # A stale "armed" would pass for the arming that follows
+    await _wait_until(controller, lambda: not armed(), get_settings().confirm_timeout)
+    still = armed()
+    if still:
+        return [f"still armed after Global Arm Off: {', '.join(still)}"]
     return []
 
 
@@ -2321,23 +2236,17 @@ async def _wait_for_project(
     timeout = get_settings().project_ready_timeout
     deadline = time.monotonic() + timeout
     while True:
-        await _refresh_fully(controller)
+        await _ensure_received(controller, "/project/engine")
         engine_on = bool(controller.server.get_message("/project/engine"))
         if not engine_on:
             # A value, not an action, so it works with Bitwig in the background
             controller.client.set_audio_engine(True)
-            engine_on = await _confirm_value(
-                controller,
-                "/project/engine",
-                bool,
-                "/project/engine",
-                _ENGINE_RETRY_DELAY,
-            )
+            engine_on = await _wait_for_value(controller, "/project/engine", bool)
 
         missing = wanted
         if engine_on:
-            _, last = await _refresh_tracks(controller)
-            missing = wanted - set(_track_names(controller, last).values())
+            names = _track_names(controller, _last_track(controller))
+            missing = wanted - set(names.values())
 
         expired = time.monotonic() >= deadline
         if engine_on and (not missing or (expired and missing != wanted)):
@@ -2456,16 +2365,16 @@ async def _execute_tool(
             return [TextContent(type="text", text=text)]
 
         elif name == "transport_play":
-            controller.client.play()
-            return [TextContent(type="text", text="Transport play/pause toggled")]
+            text = await _transport_play(controller)
+            return [TextContent(type="text", text=text)]
 
         elif name == "transport_stop":
-            controller.client.stop()
-            return [TextContent(type="text", text="Transport stopped")]
+            text = await _transport_stop(controller)
+            return [TextContent(type="text", text=text)]
 
         elif name == "transport_record":
-            controller.client.record()
-            return [TextContent(type="text", text="Recording started")]
+            text = await _transport_record(controller)
+            return [TextContent(type="text", text=text)]
 
         elif name == "transport_repeat":
             state = arguments.get("state")
@@ -2612,9 +2521,14 @@ async def _execute_tool(
             if not isinstance(armed, bool):
                 raise ValueError("Invalid armed: must be a boolean")
 
-            controller.client.set_track_record_arm(track_index, armed)
             state = "armed" if armed else "disarmed"
-            if await _confirm_track_flag(controller, track_index, "recarm", armed):
+            index: int = track_index  # narrowed above, for the lambda
+            if await _write(
+                controller,
+                f"/track/{track_index}/recarm",
+                _is_flag(armed),
+                lambda: controller.client.set_track_record_arm(index, armed),
+            ):
                 text = f"Track {track_index} record {state}"
             else:
                 text = _unconfirmed_text(track_index, f"record {state}")
@@ -2633,17 +2547,22 @@ async def _execute_tool(
             if not isinstance(solo, bool):
                 raise ValueError("Invalid solo: must be a boolean")
 
-            controller.client.set_track_solo(track_index, solo)
             state = "enabled" if solo else "disabled"
-            if await _confirm_track_flag(controller, track_index, "solo", solo):
+            solo_index: int = track_index
+            if await _write(
+                controller,
+                f"/track/{track_index}/solo",
+                _is_flag(solo),
+                lambda: controller.client.set_track_solo(solo_index, solo),
+            ):
                 text = f"Track {track_index} solo {state}"
             else:
                 text = _unconfirmed_text(track_index, f"solo {state}")
             return [TextContent(type="text", text=text)]
 
         elif name == "list_tracks":
-            settled, last = await _refresh_tracks(controller)
-            text = _read_tracks_resource(controller, bank_size=last)
+            settled = await _ensure_received(controller, "/track/1/exists")
+            text = _read_tracks_resource(controller, bank_size=_last_track(controller))
             if not settled:
                 text += _incomplete_note(controller)
             return [TextContent(type="text", text=text)]
@@ -2657,7 +2576,11 @@ async def _execute_tool(
             if not isinstance(track_index, int) or track_index < 1:
                 raise ValueError("Invalid track_index: must be a positive integer")
 
-            settled = await _refresh_track(controller, track_index)
+            settled = True
+            if track_index <= track_bank_size(controller):
+                settled = await _ensure_received(
+                    controller, f"/track/{track_index}/name"
+                )
             info = _read_track_resource(controller, track_index)
             sends = _read_track_sends_resource(controller, track_index)
             text = f"{info}\n\n{sends}"

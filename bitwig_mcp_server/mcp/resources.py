@@ -4,7 +4,6 @@ Bitwig MCP Resources
 This module provides MCP resources for Bitwig Studio integration.
 """
 
-import asyncio
 import logging
 from typing import Any, List
 
@@ -192,10 +191,6 @@ async def read_resource(controller: BitwigOSCController, uri: str) -> str:
     Raises:
         ValueError: If resource URI is unknown
     """
-    # Refresh state from Bitwig
-    controller.client.refresh()
-    await asyncio.sleep(0.5)  # Wait for responses
-
     try:
         if uri == "bitwig://transport":
             return _read_transport_resource(controller)
@@ -454,6 +449,13 @@ def _volume_text(controller: BitwigOSCController, track_index: int, value: Any) 
     return f"{value} ({shown})" if shown else f"{value}"
 
 
+def track_bank_size(controller: BitwigOSCController) -> int:
+    """DrivenByMoss's track bank page size, from what it sent or else the setting."""
+    reported = controller.server.reported_bank_size()
+    # isinstance: a controller that has no real server reports nothing usable
+    return reported if isinstance(reported, int) else get_settings().track_bank_size
+
+
 def _read_tracks_resource(
     controller: BitwigOSCController, bank_size: int | None = None
 ) -> str:
@@ -461,18 +463,16 @@ def _read_tracks_resource(
 
     Args:
         controller: BitwigOSCController instance
-        bank_size: Number of tracks in DrivenByMoss's OSC track bank. Defaults to
-            the ``track_bank_size`` setting.
+        bank_size: Number of tracks to read. Defaults to the whole OSC track bank.
 
     Returns:
         Information about all tracks
     """
     tracks_info = []
     if bank_size is None:
-        bank_size = get_settings().track_bank_size
+        bank_size = track_bank_size(controller)
 
-    # Read every track in the OSC track bank. The bank size must match the
-    # bank page size configured in DrivenByMoss (Settings -> Controllers -> OSC).
+    # Read every track in the OSC track bank
     for i in range(1, bank_size + 1):
         # Bitwig keeps stale values in the cache after a track is deleted, so
         # skip tracks that DrivenByMoss reports as gone. If "exists" was never

@@ -6,6 +6,7 @@ Listens for OSC messages from Bitwig
 
 import atexit
 import logging
+import re
 import socket
 import threading
 import time
@@ -58,6 +59,8 @@ RECENT_WINDOW = 0.5  # How far back recent_addresses looks, in seconds
 # Reports whether the track bank holds the effect tracks (1) or the others (0)
 TRACK_BANK_ADDRESS = "/track/toggleBank"
 
+_TRACK_EXISTS = re.compile(r"/track/(\d+)/exists")
+
 # DrivenByMoss sends these without any state change worth waiting for: /update wraps
 # every bundle (VU-only ones too), and the position strings change during playback.
 _HEARTBEAT_ADDRESSES = frozenset({"/update", "/time/str", "/beat/str"})
@@ -102,6 +105,13 @@ class BitwigOSCServer:
         # Which track bank Bitwig last reported, None until it has
         self.fx_bank_active: Optional[bool] = None
         self.received_messages: dict[str, Any] = {}
+        # The last value of each /track/ address as sent, whichever bank it was
+        # for. DrivenByMoss only sends what differs from what it last sent there,
+        # so this is the full state of the bank that is active now.
+        self._track_wire: dict[str, Any] = {}
+        # The highest track slot in _track_wire, kept so reads don't scan it
+        self._bank_size: Optional[int] = None
+        self._cache_lock = threading.Lock()  # handlers run on their own threads
         # time.monotonic() at which each address last arrived
         self.received_at: dict[str, float] = {}
         # time.monotonic() of the last message that was not continuous
@@ -136,24 +146,22 @@ class BitwigOSCServer:
         """Default handler for all OSC messages from Bitwig"""
         timestamp = datetime.now().strftime("%H:%M:%S.%f")[:-3]
 
-        # The effect bank reuses the /track/ addresses, so file it separately
-        if address == TRACK_BANK_ADDRESS:
-            if args:
-                self.fx_bank_active = bool(args[0])
-        elif self.fx_bank_active and address.startswith("/track/"):
-            address = "/fxtrack/" + address.removeprefix("/track/")
+        value = args[0] if args else None
+        logger.debug(f"[{timestamp}] Received: {address} = {value}")
 
-        # Store the received message for later retrieval
-        if args and len(args) > 0:
-            value = args[0]
+        with self._cache_lock:
+            if address == TRACK_BANK_ADDRESS:
+                if args:
+                    self.show_bank(bool(value))
+            elif address.startswith("/track/"):
+                self._track_wire[address] = value
+                if slot := _TRACK_EXISTS.fullmatch(address):
+                    self._bank_size = max(int(slot.group(1)), self._bank_size or 0)
+                address = self._cache_address(address)
+
             self.received_messages[address] = value
-            logger.debug(f"[{timestamp}] Received: {address} = {value}")
-        else:
-            self.received_messages[address] = None
-            logger.debug(f"[{timestamp}] Received: {address} (no value)")
-
-        # Set after storing, so a waiter that sees the time also sees the value
-        self.received_at[address] = time.monotonic()
+            # Set after storing, so a waiter that sees the time also sees the value
+            self.received_at[address] = time.monotonic()
 
         if args and _is_meter(address) and isinstance(args[0], (int, float)):
             with self._meter_lock:
@@ -163,6 +171,35 @@ class BitwigOSCServer:
         # Set after storing, so a waiter that sees the time also sees the value
         if not _is_continuous(address):
             self._record_change(address)
+
+    def _cache_address(self, address: str) -> str:
+        """Where a /track/ address is filed: the effect bank reuses them"""
+        if self.fx_bank_active:
+            return "/fxtrack/" + address.removeprefix("/track/")
+        return address
+
+    def show_bank(self, fx: bool) -> None:
+        """Note which bank Bitwig is on, and file its state under the right names
+
+        A switch only sends the values that differ between the two banks, and the
+        flag comes after them, so the new bank's state is copied from the wire.
+        """
+        if fx == self.fx_bank_active:
+            return
+        self.fx_bank_active = fx
+        now = time.monotonic()
+        for wire_address, value in self._track_wire.items():
+            address = self._cache_address(wire_address)
+            self.received_messages[address] = value
+            self.received_at[address] = now
+
+    def reported_bank_size(self) -> Optional[int]:
+        """DrivenByMoss's bank page size: it reports every slot, filled or not
+
+        Returns:
+            The highest track slot reported, or None before any has been
+        """
+        return self._bank_size
 
     def _record_change(self, address: str) -> None:
         """Note the arrival of a non-continuous message"""
@@ -360,13 +397,18 @@ class BitwigOSCServer:
 
     def clear_prefix(self, prefix: str) -> None:
         """Forget the stored messages under a prefix, keeping the bank flag"""
-        # list() first: handler threads may be adding addresses
-        for address in list(self.received_messages):
-            if address.startswith(prefix) and address != TRACK_BANK_ADDRESS:
-                self.received_messages.pop(address, None)
-                self.received_at.pop(address, None)
+        with self._cache_lock:
+            for cache in (self.received_messages, self.received_at, self._track_wire):
+                for address in list(cache):
+                    if address.startswith(prefix) and address != TRACK_BANK_ADDRESS:
+                        del cache[address]
+            if "/track/1/exists" not in self._track_wire:
+                self._bank_size = None
 
     def clear_messages(self) -> None:
         """Clear all stored messages"""
-        self.received_messages.clear()
-        self.received_at.clear()
+        with self._cache_lock:
+            self.received_messages.clear()
+            self.received_at.clear()
+            self._track_wire.clear()
+            self._bank_size = None
