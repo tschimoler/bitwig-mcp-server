@@ -36,6 +36,8 @@ def _bitwig():
                 f"/track/{i}/activated": 0,
                 f"/track/{i}/send/1/name": "Chompi FX",
                 f"/track/{i}/send/2/name": "H9",
+                f"/track/{i}/send/1/activated": 0,
+                f"/track/{i}/send/2/activated": 0,
             }
         )
     state[f"/track/{len(TRACKS) + 1}/exists"] = 0
@@ -61,11 +63,10 @@ def _bitwig():
         {f"/track/{i}/volumeStr": _db_text(v)}
     )
 
-    # As DrivenByMoss does it: "enabled" toggles, and a new level enables the send
-    def toggle_send(i, m, on):
+    # As DrivenByMoss does it: "activated" toggles, and a new level enables the send
+    def toggle_send(i, m):
         key = f"/track/{i}/send/{m}/activated"
-        if on:
-            state[key] = int(not state.get(key))
+        state[key] = int(not state.get(key))
 
     def set_send(i, m, v):
         prefix = f"/track/{i}/send/{m}"
@@ -73,7 +74,7 @@ def _bitwig():
             state[f"{prefix}/activated"] = 1
         state[f"{prefix}/volumeStr"] = _db_text(v, send=True)
 
-    client.set_track_send_enabled.side_effect = toggle_send
+    client.toggle_track_send_enabled.side_effect = toggle_send
     client.set_track_send_volume.side_effect = set_send
     client.set_track_record_arm.side_effect = lambda i, on: state.update(
         {f"/track/{i}/recarm": int(on)}
@@ -126,7 +127,7 @@ async def test_apply_recipe_finds_track_by_name_and_sets_it_up(activate):
         2, 2, send_db_to_value(-18)
     )
     # The level write enabled it, so no toggle that would switch it off again
-    controller.client.set_track_send_enabled.assert_not_called()
+    controller.client.toggle_track_send_enabled.assert_not_called()
     assert state["/track/2/send/2/activated"] == 1
     assert state["/track/2/recarm"] == 1
     assert '2 "NUSS": active, volume -6.' in text
@@ -146,7 +147,7 @@ async def test_apply_recipe_send_already_at_its_level_ends_up_enabled(enabled, t
     text = await _run(controller, "apply_recipe", name="nuss")
 
     assert state["/track/2/send/2/activated"] == 1
-    assert controller.client.set_track_send_enabled.call_count == toggles
+    assert controller.client.toggle_track_send_enabled.call_count == toggles
     assert "Failed" not in text
 
 

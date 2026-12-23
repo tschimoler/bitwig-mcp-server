@@ -275,39 +275,84 @@ async def test_execute_tool_set_track_send_volume():
     assert "Invalid volume" in result[0].text
 
 
+def _send_controller(current, toggles=True):
+    """A controller with one send that flips when toggled, as DrivenByMoss does."""
+    address = "/track/1/send/2/activated"
+    state = {} if current is None else {address: current}
+    controller = _controller_with_messages(state)
+    if toggles:
+        controller.client.toggle_track_send_enabled.side_effect = (
+            lambda track, send: state.update({address: int(not state[address])})
+        )
+    return controller
+
+
 @pytest.mark.asyncio
-async def test_execute_tool_set_track_send_enabled():
-    """Test execute_tool with set_track_send_enabled tool."""
-    controller = MagicMock()
-    controller.client = MagicMock()
+@pytest.mark.parametrize(
+    "current, enabled, toggles",
+    [(0, True, 1), (1, True, 0), (1, False, 1), (0, False, 0)],
+)
+async def test_execute_tool_set_track_send_enabled(current, enabled, toggles):
+    """The send is toggled only when its state differs from the one asked for."""
+    controller = _send_controller(current)
+
+    result = await execute_tool(
+        controller,
+        "set_track_send_enabled",
+        {"track_index": 1, "send_index": 2, "enabled": enabled},
+    )
+
+    assert controller.client.toggle_track_send_enabled.call_count == toggles
+    state = "enabled" if enabled else "disabled"
+    assert result[0].text == f"Track 1 send 2 {state}"
+    # The state is read fresh, or a toggle could go the wrong way
+    controller.client.refresh.assert_called()
+
+
+@pytest.mark.asyncio
+async def test_execute_tool_set_track_send_enabled_unconfirmed():
+    controller = _send_controller(0, toggles=False)
 
     result = await execute_tool(
         controller,
         "set_track_send_enabled",
         {"track_index": 1, "send_index": 2, "enabled": True},
     )
-    controller.client.set_track_send_enabled.assert_called_once_with(1, 2, True)
-    assert "Track 1 send 2 enabled" in result[0].text
+
+    # One toggle only: a second would undo the first if it was merely late
+    controller.client.toggle_track_send_enabled.assert_called_once_with(1, 2)
+    assert "send 2 enabled sent, but Bitwig did not confirm" in result[0].text
+
+
+@pytest.mark.asyncio
+async def test_execute_tool_set_track_send_enabled_unknown_state():
+    controller = _send_controller(None)
 
     result = await execute_tool(
         controller,
         "set_track_send_enabled",
-        {"track_index": 1, "send_index": 2, "enabled": False},
+        {"track_index": 1, "send_index": 2, "enabled": True},
     )
-    assert "Track 1 send 2 disabled" in result[0].text
 
-    # Missing arguments
-    result = await execute_tool(controller, "set_track_send_enabled", {})
-    assert "Error" in result[0].text
-    assert "Missing required arguments" in result[0].text
+    controller.client.toggle_track_send_enabled.assert_not_called()
+    assert "was not changed" in result[0].text
 
-    # Invalid enabled type
-    result = await execute_tool(
-        controller,
-        "set_track_send_enabled",
-        {"track_index": 1, "send_index": 1, "enabled": "yes"},
-    )
-    assert "Invalid enabled" in result[0].text
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "arguments, error",
+    [
+        ({}, "Missing required arguments"),
+        ({"track_index": 1, "send_index": 1, "enabled": "yes"}, "Invalid enabled"),
+    ],
+)
+async def test_execute_tool_set_track_send_enabled_invalid(arguments, error):
+    controller = _controller_with_messages({})
+
+    result = await execute_tool(controller, "set_track_send_enabled", arguments)
+
+    assert error in result[0].text
+    assert not controller.client.method_calls
 
 
 @pytest.mark.asyncio

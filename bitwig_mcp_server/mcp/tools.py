@@ -312,7 +312,7 @@ def get_bitwig_tools() -> List[Tool]:
         ),
         Tool(
             name="set_track_send_enabled",
-            description="Enable or disable a track's send to a send channel",
+            description="Set whether a track's send to a send channel is enabled. Sets the state (does not toggle): asking for the current state changes nothing. Changing a disabled send's level also enables it.",
             inputSchema={
                 "type": "object",
                 "properties": {
@@ -1057,6 +1057,7 @@ _STRAGGLER_DELAY = 0.05  # For messages still being handled on other threads
 # The least time between the first and second /refresh of a confirmation
 _FLAG_RETRY_DELAY = 1.0
 _VOLUME_PUSH_WAIT = 1.0  # A pushed volume change arrives well within this
+_ENGINE_RETRY_DELAY = 2.0  # The audio engine takes longer to start
 
 
 def _incomplete_note(controller: BitwigOSCController) -> str:
@@ -1916,6 +1917,38 @@ async def _find_send(
     return found.index(fx_name) + 1
 
 
+async def _set_send_enabled(
+    controller: BitwigOSCController, track_index: int, send: int, enabled: bool
+) -> bool:
+    """Bring a send to the wanted state and wait for Bitwig to confirm it.
+
+    DrivenByMoss can only toggle a send, so read its state fresh and toggle only
+    if it differs.
+
+    Raises:
+        ValueError: If Bitwig reports no state for the send, so nothing was sent
+    """
+    address = f"/track/{track_index}/send/{send}/activated"
+    await _refresh_fully(controller)
+    current = controller.server.get_message(address)
+    if current is None:
+        raise ValueError(
+            f"Bitwig hasn't reported send {send} of track {track_index}, "
+            "so it was not changed"
+        )
+    if bool(current) == enabled:
+        return True
+
+    controller.client.toggle_track_send_enabled(track_index, send)
+    return await _confirm_value(
+        controller,
+        address,
+        lambda v: v is not None and bool(v) == enabled,
+        f"/track/{track_index}/{_LAST_TRACK_FIELD}",
+        _FLAG_RETRY_DELAY,
+    )
+
+
 async def _apply_send(
     controller: BitwigOSCController, track_index: int, fx_name: str, db: float
 ) -> tuple[str, List[str]]:
@@ -1943,20 +1976,10 @@ async def _apply_send(
         )
         return f"{fx_name} level unconfirmed", [problem]
 
-    # Enabling is a toggle in DrivenByMoss, and changing the level of a disabled
-    # send already enables it, so only toggle if a fresh read shows it still off
-    await _refresh_fully(controller)
-    if not controller.server.get_message(f"{prefix}/activated"):
-        controller.client.set_track_send_enabled(track_index, send, True)
-        if not await _confirm_value(
-            controller,
-            f"{prefix}/activated",
-            bool,
-            f"/track/{track_index}/{_LAST_TRACK_FIELD}",
-            _FLAG_RETRY_DELAY,
-        ):
-            problem = f"Bitwig didn't confirm the {fx_name} send is enabled"
-            return f"{fx_name} {format_db(expected)} dB", [problem]
+    # Changing the level of a disabled send already enables it
+    if not await _set_send_enabled(controller, track_index, send, True):
+        problem = f"Bitwig didn't confirm the {fx_name} send is enabled"
+        return f"{fx_name} {format_db(expected)} dB", [problem]
     return f"{fx_name} {format_db(expected)} dB", []
 
 
@@ -2490,13 +2513,12 @@ async def _execute_tool(
             if not isinstance(enabled, bool):
                 raise ValueError("Invalid enabled: must be a boolean")
 
-            controller.client.set_track_send_enabled(track_index, send_index, enabled)
             state = "enabled" if enabled else "disabled"
-            return [
-                TextContent(
-                    type="text", text=f"Track {track_index} send {send_index} {state}"
-                )
-            ]
+            if await _set_send_enabled(controller, track_index, send_index, enabled):
+                text = f"Track {track_index} send {send_index} {state}"
+            else:
+                text = _unconfirmed_text(track_index, f"send {send_index} {state}")
+            return [TextContent(type="text", text=text)]
 
         elif name == "set_track_pan":
             track_index = arguments.get("track_index")
