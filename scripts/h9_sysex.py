@@ -56,6 +56,13 @@ def parse(message: list[int]) -> tuple[int, int, bytes] | None:
     return message[3], message[4], bytes(message[5:-1])
 
 
+def strip_realtime(message: list[int]) -> list[int]:
+    """Drop real-time bytes (MIDI clock) interleaved into a SysEx message."""
+    if not message or message[0] != 0xF0:
+        return message
+    return [byte for byte in message if byte < 0xF8]
+
+
 def dump_lines(text: str) -> list[str]:
     return [
         line.strip() for line in text.replace("\0", "").split("\r\n") if line.strip()
@@ -66,7 +73,7 @@ def checksum(lines: list[str]) -> str:
     """Sum of the three hex lines and the (truncated) decimal line, mod 0x10000."""
     total = sum(int(field, 16) for line in lines[1:4] for field in line.split())
     total += sum(int(float(field)) for field in lines[4].split())
-    return f"C_{total & 0xFFFF:04x}"
+    return f"C_{total & 0xFFFF:x}"  # the pedal drops leading zeros
 
 
 def set_knob(text: str, knob: int, value: int) -> str:
@@ -130,8 +137,8 @@ class Pedal:
             if event is None:
                 time.sleep(0.002)
                 continue
-            self._record("rx", event[0])
-            yield event[0]
+            self._record("rx", event[0])  # the log keeps the raw bytes
+            yield strip_realtime(event[0])
 
     def request(
         self, message: list[int], reply_code: int, seconds: float = 5.0
