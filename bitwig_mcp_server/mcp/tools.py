@@ -1219,6 +1219,63 @@ def _unconfirmed_text(track_index: int, command: str) -> str:
     )
 
 
+# ---- selection and browser
+
+
+async def _select_track(controller: BitwigOSCController, track_index: int) -> str:
+    """Select a track, and report whether Bitwig says the selection moved."""
+    moved = await _write(
+        controller,
+        f"/track/{track_index}/selected",
+        _is_flag(True),
+        lambda: controller.client.select_track(track_index),
+    )
+    get = controller.server.get_message
+    deactivated = get(f"/track/{track_index}/activated") in (0, False)
+    activate = "Activate it first with activate_track or apply_recipe."
+    if moved:
+        note = f" (it is deactivated. {activate})" if deactivated else ""
+        return f"Track {track_index} selected{note}"
+    if deactivated:
+        reason = f"it is deactivated. {activate}"
+    else:
+        timeout = get_settings().confirm_timeout
+        reason = f"Bitwig did not confirm within {timeout:g}s."
+    current = get("/track/selected/name")
+    where = f" The selection is on {current}." if current else ""
+    return f"Track {track_index} was not selected: {reason}{where}"
+
+
+async def _set_browser(
+    controller: BitwigOSCController, is_open: bool, send: Callable[[], None]
+) -> bool:
+    """Send a command that opens or closes the browser, and confirm it."""
+    address = "/browser/isActive"
+    await _ensure_received(controller, address)
+    send()
+    return await _wait_for_value(controller, address, _is_flag(is_open))
+
+
+async def _open_browser(
+    controller: BitwigOSCController, send: Callable[[], None], done: str
+) -> str:
+    await _ensure_received(controller, "/browser/isActive")
+    # An open browser would confirm at once, whatever the command did
+    if controller.server.get_message("/browser/isActive"):
+        return "The browser is already open, so nothing was sent. Use cancel_browser first."
+    if await _set_browser(controller, True, send):
+        return done
+    return _unconfirmed_browser_text("open")
+
+
+def _unconfirmed_browser_text(command: str) -> str:
+    timeout = get_settings().confirm_timeout
+    return (
+        f"Browser {command} sent, but Bitwig did not confirm within {timeout:g}s. "
+        "It may still take effect, so check get_browser_state before retrying."
+    )
+
+
 # ---- transport
 
 
@@ -2676,8 +2733,8 @@ async def _execute_tool(
             if not isinstance(track_index, int) or track_index < 1:
                 raise ValueError("Invalid track_index: must be a positive integer")
 
-            controller.client.select_track(track_index)
-            return [TextContent(type="text", text=f"Track {track_index} selected")]
+            text = await _select_track(controller, track_index)
+            return [TextContent(type="text", text=text)]
 
         elif name == "delete_track":
             track_index = arguments.get("track_index")
@@ -3000,27 +3057,31 @@ async def _execute_tool(
             if position not in ["after", "before"]:
                 raise ValueError("Invalid position: must be 'after' or 'before'")
 
-            controller.client.browse_for_device(position)
-            return [
-                TextContent(
-                    type="text",
-                    text=f"Browser opened to insert device {position} selected device",
-                )
-            ]
+            text = await _open_browser(
+                controller,
+                lambda: controller.client.browse_for_device(position),
+                f"Browser opened to insert device {position} selected device",
+            )
+            return [TextContent(type="text", text=text)]
 
         elif name == "browse_device_presets":
-            controller.client.browse_for_preset()
-            return [
-                TextContent(type="text", text="Browser opened to browse device presets")
-            ]
+            text = await _open_browser(
+                controller,
+                controller.client.browse_for_preset,
+                "Browser opened to browse device presets",
+            )
+            return [TextContent(type="text", text=text)]
 
         elif name == "commit_browser_selection":
             controller.client.commit_browser_selection()
             return [TextContent(type="text", text="Browser selection committed")]
 
         elif name == "cancel_browser":
-            controller.client.cancel_browser()
-            return [TextContent(type="text", text="Browser session canceled")]
+            if await _set_browser(controller, False, controller.client.cancel_browser):
+                text = "Browser session canceled"
+            else:
+                text = _unconfirmed_browser_text("cancel")
+            return [TextContent(type="text", text=text)]
 
         elif name == "navigate_browser_tab":
             direction = arguments.get("direction")
