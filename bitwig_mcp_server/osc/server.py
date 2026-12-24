@@ -117,6 +117,9 @@ class BitwigOSCServer:
         self._track_wire: dict[str, Any] = {}
         # The highest track slot in _track_wire, kept so reads don't scan it
         self._bank_size: Optional[int] = None
+        # Set while a delete, duplicate or add has not shown its shifted track names
+        # yet: the check that they have arrived, run on each /track/ message
+        self._track_shift_settled: Optional[Callable[[], bool]] = None
         self._cache_lock = threading.Lock()  # handlers run on their own threads
         # time.monotonic() at which each address last arrived
         self.received_at: dict[str, float] = {}
@@ -167,6 +170,12 @@ class BitwigOSCServer:
             self.received_messages[address] = value
             # Set after storing, so a waiter that sees the time also sees the value
             self.received_at[address] = time.monotonic()
+            if (
+                address.startswith(("/track/", "/fxtrack/"))
+                and self._track_shift_settled is not None
+                and self._track_shift_settled()
+            ):
+                self._track_shift_settled = None
 
         if args and _is_meter(address) and isinstance(args[0], (int, float)):
             with self._meter_lock:
@@ -399,6 +408,24 @@ class BitwigOSCServer:
         return self.wait_until(
             lambda: predicate(self.received_messages.get(address)), timeout
         )
+
+    def mark_track_list_stale(self, settled: Callable[[], bool]) -> None:
+        """Flag the track list as possibly shifted until `settled` holds
+
+        Used when a delete, duplicate or add didn't show its shifted track names in
+        time. The flag clears on the first /track/ message after which `settled`
+        holds, so a late push clears it without anyone asking.
+
+        Args:
+            settled: Called with the cache held; True once the shift has arrived
+        """
+        with self._cache_lock:
+            if not settled():
+                self._track_shift_settled = settled
+
+    def is_track_list_stale(self) -> bool:
+        """Whether a track was added, duplicated or deleted and its names aren't in"""
+        return self._track_shift_settled is not None
 
     def clear_prefix(self, prefix: str) -> None:
         """Forget the stored messages under a prefix, keeping the bank flag"""

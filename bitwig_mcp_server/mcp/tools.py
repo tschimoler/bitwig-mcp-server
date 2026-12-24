@@ -26,6 +26,7 @@ from bitwig_mcp_server.mcp.resources import (
     _read_tracks_resource,
     _siblings,
     track_bank_size,
+    track_list_stale,
 )
 from bitwig_mcp_server.osc.controller import BitwigOSCController
 from bitwig_mcp_server.osc.server import TRACK_BANK_ADDRESS
@@ -489,16 +490,28 @@ def get_bitwig_tools() -> List[Tool]:
         ),
         Tool(
             name="delete_track",
-            description="Delete a track from the project. This is destructive — it can only be undone via Bitwig's own undo (Ctrl+Z), not through this tool.",
+            description=(
+                "Delete a track from the project. This is destructive — it can only be "
+                "undone via Bitwig's own undo (Ctrl+Z), not through this tool. List the "
+                "tracks first, then pass the exact name of the track in expected_name: "
+                "the delete is refused if that isn't the name at track_index, and it is "
+                "never resent. Tracks below the deleted one move up one."
+            ),
             inputSchema={
                 "type": "object",
                 "properties": {
                     "track_index": {
                         "type": "integer",
                         "description": "Track index (1-based)",
-                    }
+                    },
+                    "expected_name": {
+                        "type": "string",
+                        "description": (
+                            "The exact current name of the track, as list_tracks shows it"
+                        ),
+                    },
                 },
-                "required": ["track_index"],
+                "required": ["track_index", "expected_name"],
             },
         ),
         Tool(
@@ -1229,6 +1242,142 @@ def _unconfirmed_text(track_index: int, command: str) -> str:
         f"{timeout:g}s. It may still take effect, so check the track before "
         "retrying. The track may be inactive (e.g. in a deactivated group) or "
         "Bitwig is lagging."
+    )
+
+
+# ---- track list changes: delete, duplicate and add shift the indexes after them
+
+
+def _slot_moved(
+    controller: BitwigOSCController, index: int, old_name: Any
+) -> Callable[[], bool]:
+    """True once the track at `index` is no longer `old_name`, or the slot is empty"""
+    get = controller.server.get_message
+
+    def moved() -> bool:
+        name = get(f"/track/{index}/name")
+        return get(f"/track/{index}/exists") in (0, False) or (
+            name is not None and name != old_name
+        )
+
+    return moved
+
+
+async def _wait_for_shift(
+    controller: BitwigOSCController, settled: Callable[[], bool]
+) -> bool:
+    """Wait for Bitwig to push the shifted track names, without asking for them.
+
+    If they don't arrive in time the track list is marked stale until they do.
+    """
+    if await _wait_until(controller, settled, get_settings().confirm_timeout):
+        return True
+    controller.server.mark_track_list_stale(settled)
+    return False
+
+
+_STALE_NOTE = "the track list may have shifted, check in Bitwig"
+
+
+async def _delete_track(
+    controller: BitwigOSCController, track_index: int, expected_name: str
+) -> str:
+    """Delete a track only if the name at its index is the one the caller gave.
+
+    The name is checked against the cache, so a list read before a delete can't
+    send the delete to a track that has moved. Sent once: never resent.
+    """
+    if track_list_stale(controller):
+        return f"Nothing deleted: {_STALE_NOTE}. Track indexes may have moved."
+
+    address = f"/track/{track_index}/name"
+    await _ensure_received(controller, address)
+    cached = controller.server.get_message(address)
+    if cached is None:
+        return (
+            f"Nothing deleted: Track {track_index}'s name hasn't arrived from Bitwig. "
+            "Check the track list, then try again."
+        )
+    if _plain_name(cached) != _plain_name(expected_name):
+        return f'Track {track_index} is "{cached}", not "{expected_name}". Nothing deleted.'
+
+    controller.client.delete_track(track_index)
+    shifted = await _wait_for_shift(
+        controller, _slot_moved(controller, track_index, cached)
+    )
+    if shifted:
+        return f'Deleted track {track_index} "{cached}". Any tracks below moved up one.'
+    timeout = get_settings().confirm_timeout
+    return (
+        f'Track {track_index} "{cached}" delete sent, but Bitwig did not confirm it '
+        f"within {timeout:g}s. It may still take effect, so check in Bitwig before "
+        f"retrying. The delete was not resent, and {_STALE_NOTE}."
+    )
+
+
+async def _duplicate_track(controller: BitwigOSCController, track_index: int) -> str:
+    """Duplicate a track and report the copy from the name Bitwig pushes for it."""
+    copy_index = track_index + 1
+    if copy_index > track_bank_size(controller):
+        controller.client.duplicate_track(track_index)
+        return (
+            f"Track {track_index} duplicated. The copy is past the visible track bank, "
+            "so its index and name can't be read here. Check in Bitwig."
+        )
+
+    address = f"/track/{copy_index}/name"
+    before = controller.server.get_message(address)
+    controller.client.duplicate_track(track_index)
+
+    def copied() -> bool:
+        name = controller.server.get_message(address)
+        return name is not None and name != before
+
+    if await _wait_for_shift(controller, copied):
+        name = controller.server.get_message(address)
+        return (
+            f'Duplicated track {track_index}: the copy is track {copy_index} "{name}".'
+        )
+    timeout = get_settings().confirm_timeout
+    return (
+        f"Track {track_index} duplicate sent, but Bitwig did not confirm the copy "
+        f"within {timeout:g}s. It may still take effect, so check in Bitwig before "
+        f"retrying. The duplicate was not resent, and {_STALE_NOTE}."
+    )
+
+
+async def _add_track(controller: BitwigOSCController, track_type: str) -> str:
+    """Add a track at the end and report its index and name from the pushes."""
+    new_index = _last_track(controller) + 1
+    if new_index > track_bank_size(controller):
+        controller.client.add_track(track_type)
+        return (
+            f"Added {track_type} track. It is past the visible track bank, so its "
+            "index and name can't be read here. Check in Bitwig."
+        )
+
+    server = controller.server
+    name_address = f"/track/{new_index}/name"
+    exists_address = f"/track/{new_index}/exists"
+    since = time.monotonic()
+    controller.client.add_track(track_type)
+
+    def added() -> bool:
+        # A name from before this add may still sit in the cache for the slot
+        return (
+            server.get_message(exists_address) in (1, True)
+            and server.received_since(name_address, since)
+            and bool(server.get_message(name_address))
+        )
+
+    if await _wait_for_shift(controller, added):
+        name = server.get_message(name_address)
+        return f'Added {track_type} track {new_index} "{name}"'
+    timeout = get_settings().confirm_timeout
+    return (
+        f"Added {track_type} track sent, but Bitwig did not push its name within "
+        f"{timeout:g}s. It may still have been added, so check in Bitwig before "
+        f"adding another. The add was not resent, and {_STALE_NOTE}."
     )
 
 
@@ -3044,8 +3193,16 @@ async def _execute_tool(
             if not isinstance(track_index, int) or track_index < 1:
                 raise ValueError("Invalid track_index: must be a positive integer")
 
-            controller.client.delete_track(track_index)
-            return [TextContent(type="text", text=f"Track {track_index} deleted")]
+            expected_name = arguments.get("expected_name")
+
+            if expected_name is None:
+                raise ValueError("Missing required argument: expected_name")
+
+            if not isinstance(expected_name, str) or not expected_name.strip():
+                raise ValueError("Invalid expected_name: must be a non-empty string")
+
+            text = await _delete_track(controller, track_index, expected_name)
+            return [TextContent(type="text", text=text)]
 
         elif name == "duplicate_track":
             track_index = arguments.get("track_index")
@@ -3056,8 +3213,8 @@ async def _execute_tool(
             if not isinstance(track_index, int) or track_index < 1:
                 raise ValueError("Invalid track_index: must be a positive integer")
 
-            controller.client.duplicate_track(track_index)
-            return [TextContent(type="text", text=f"Track {track_index} duplicated")]
+            text = await _duplicate_track(controller, track_index)
+            return [TextContent(type="text", text=text)]
 
         elif name == "rename_track":
             track_index = arguments.get("track_index")
@@ -3115,8 +3272,8 @@ async def _execute_tool(
                     "Invalid track_type: must be 'instrument', 'audio', or 'effect'"
                 )
 
-            controller.client.add_track(track_type)
-            return [TextContent(type="text", text=f"Added {track_type} track")]
+            text = await _add_track(controller, track_type)
+            return [TextContent(type="text", text=text)]
 
         elif name == "set_track_record_quantization":
             track_index = arguments.get("track_index")
