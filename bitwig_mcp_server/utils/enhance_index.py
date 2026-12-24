@@ -13,7 +13,7 @@ import os
 import sys
 from typing import Dict, Optional
 
-import requests  # type: ignore[import-untyped]  # no stubs installed
+import requests
 from bs4 import BeautifulSoup
 
 from bitwig_mcp_server.utils.browser_indexer import BitwigBrowserIndexer
