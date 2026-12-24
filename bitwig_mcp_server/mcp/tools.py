@@ -23,6 +23,7 @@ from bitwig_mcp_server.mcp.resources import (
     _read_track_resource,
     _read_track_sends_resource,
     _read_tracks_resource,
+    track_active,
     track_bank_size,
 )
 from bitwig_mcp_server.osc.controller import BitwigOSCController
@@ -87,7 +88,7 @@ def get_bitwig_tools() -> List[Tool]:
     Returns:
         List of Tool objects
     """
-    return [
+    tools = [
         Tool(
             name="list_recipes",
             description=(
@@ -1093,6 +1094,7 @@ def get_bitwig_tools() -> List[Tool]:
             },
         ),
     ]
+    return [_with_inactive_note(tool) for tool in tools]
 
 
 _STRAGGLER_DELAY = 0.05  # For messages still being handled on other threads
@@ -1224,6 +1226,67 @@ def _unconfirmed_text(track_index: int, command: str) -> str:
         "retrying. The track may be inactive (e.g. in a deactivated group) or "
         "Bitwig is lagging."
     )
+
+
+# Tools that write to one track, and the argument that names it. Bitwig ignores a
+# write to a deactivated track but still reports it done, so these are refused
+# instead. Not here: activate_track and deactivate_track, which must work on a
+# deactivated track; delete_track; and the FX tools, which take fx_index.
+_INACTIVE_REFUSED = {
+    "set_track_volume": "track_index",
+    "set_track_send_volume": "track_index",
+    "set_track_send_enabled": "track_index",
+    "set_track_pan": "track_index",
+    "toggle_track_mute": "track_index",
+    "set_track_record_arm": "track_index",
+    "set_track_solo": "track_index",
+    "select_track": "track_index",
+    "duplicate_track": "track_index",
+    "rename_track": "track_index",
+    "set_track_record_quantization": "track_index",
+    "setup_live_loop_track": "track_index",
+    "next_live_loop_take": "current_track_index",
+}
+
+
+def _inactive_warning(controller: BitwigOSCController, track_index: int) -> str | None:
+    """The refusal for a write to a track Bitwig reports deactivated, else None.
+
+    A track whose state was never reported is not refused: the write is sent.
+    """
+    if track_active(controller, track_index) is not False:
+        return None
+    name = controller.server.get_message(f"/track/{track_index}/name")
+    label = f'Track {track_index} "{name}"' if name else f"Track {track_index}"
+    return (
+        f"{label} is deactivated, so Bitwig would ignore this. "
+        "Activate it first (activate_track, or apply_recipe)."
+    )
+
+
+def _refuse_inactive_track(
+    controller: BitwigOSCController, name: str, arguments: Dict[str, Any]
+) -> str | None:
+    key = _INACTIVE_REFUSED.get(name)
+    if key is None:
+        return None
+    track_index = arguments.get(key)
+    # Anything else is left for the tool to reject with its own message
+    if type(track_index) is not int or track_index < 1:
+        return None
+    return _inactive_warning(controller, track_index)
+
+
+def _with_inactive_note(tool: Tool) -> Tool:
+    if tool.name not in _INACTIVE_REFUSED:
+        return tool
+    note = (
+        "Refused with a warning, and nothing sent, while Bitwig reports the "
+        "track deactivated."
+    )
+    base = (tool.description or "").rstrip(".")
+    description = f"{base}. {note}" if base else note
+    return tool.model_copy(update={"description": description})
 
 
 # ---- selection and browser
@@ -1834,7 +1897,7 @@ async def _set_track_active(
 
     return (
         f'{verb} sent to track {track_index} ("{track_name}"). '
-        "The server can't confirm whether a track is active yet (PRU-12); check Bitwig."
+        "list_tracks shows whether Bitwig reports the track active."
     )
 
 
@@ -2207,6 +2270,14 @@ async def _apply_track(
             + (", and it wasn't armed" if recipe.arm else "")
         )
 
+    if not applied.active:
+        # Bitwig ignores writes to a deactivated track but reports them as done,
+        # so none are sent
+        applied.problems.append(
+            "volume, pan, sends and label were not set, as the track is not active"
+        )
+        return applied
+
     if recipe.volume_db is not None:
         try:
             value = db_to_value(recipe.volume_db)
@@ -2508,6 +2579,10 @@ async def _execute_tool(
 ) -> List[TextContent]:
     """Run a tool that works on the instrument track bank."""
     try:
+        refusal = _refuse_inactive_track(controller, name, arguments)
+        if refusal is not None:
+            return [TextContent(type="text", text=refusal)]
+
         if name == "list_recipes":
             path = get_settings().recipes_path.expanduser()
             try:
