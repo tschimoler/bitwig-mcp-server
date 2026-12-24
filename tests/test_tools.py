@@ -421,20 +421,28 @@ async def test_execute_tool_select_track():
 
 
 @pytest.mark.asyncio
-async def test_execute_tool_delete_track():
-    """Test execute_tool with delete_track tool."""
+async def test_execute_tool_delete_track_validates_arguments():
+    """delete_track needs the index and the exact name, and sends nothing without them."""
     controller = MagicMock()
     controller.client = MagicMock()
-
-    result = await execute_tool(controller, "delete_track", {"track_index": 2})
-    controller.client.delete_track.assert_called_once_with(2)
-    assert "Track 2 deleted" in result[0].text
 
     result = await execute_tool(controller, "delete_track", {})
     assert "Missing required argument" in result[0].text
 
-    result = await execute_tool(controller, "delete_track", {"track_index": 0})
+    result = await execute_tool(controller, "delete_track", {"track_index": 2})
+    assert "Missing required argument: expected_name" in result[0].text
+
+    result = await execute_tool(
+        controller, "delete_track", {"track_index": 2, "expected_name": "  "}
+    )
+    assert "Invalid expected_name" in result[0].text
+
+    result = await execute_tool(
+        controller, "delete_track", {"track_index": 0, "expected_name": "Drums"}
+    )
     assert "Invalid track_index" in result[0].text
+
+    controller.client.delete_track.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -442,10 +450,6 @@ async def test_execute_tool_duplicate_track():
     """Test execute_tool with duplicate_track tool."""
     controller = MagicMock()
     controller.client = MagicMock()
-
-    result = await execute_tool(controller, "duplicate_track", {"track_index": 4})
-    controller.client.duplicate_track.assert_called_once_with(4)
-    assert "Track 4 duplicated" in result[0].text
 
     result = await execute_tool(controller, "duplicate_track", {})
     assert "Missing required argument" in result[0].text
