@@ -17,7 +17,7 @@ from typing import Any, Dict, List, Optional, Tuple, TypedDict
 from urllib.parse import urljoin
 
 import chromadb
-import requests  # type: ignore[import-untyped]  # no stubs installed
+import requests
 from bs4 import BeautifulSoup
 from chromadb.config import Settings
 from sentence_transformers import SentenceTransformer
