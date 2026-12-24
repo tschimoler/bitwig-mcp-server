@@ -87,7 +87,7 @@ def test_decode_converts_linear_knobs_to_units():
 
     assert delay_mix.scale == "linear"
     assert delay_mix.value == pytest.approx(51.71, abs=0.01)
-    assert delay_mix.verified is False
+    assert delay_mix.verified is True
 
 
 def test_percent_knob_has_no_value_in_units():
@@ -137,8 +137,8 @@ def test_encode_knob_round_trips_through_decode():
 def test_encode_knob_endpoints_map_to_raw_extremes():
     state = decode(CAPTURED_DUMP)
 
-    assert encode_knob(state, 1, 0) == 0
-    assert encode_knob(state, 1, 100) == RAW_MAX
+    assert encode_knob(state, 2, 0) == 0
+    assert encode_knob(state, 2, 100) == RAW_MAX
 
 
 def test_encode_knob_refuses_unknown_scale():
@@ -154,6 +154,22 @@ def test_encode_knob_refuses_value_out_of_range():
 
 
 def test_value_to_raw_clamps_to_full_scale_range():
-    spec = lookup_algorithm(1, 0).knobs[2]  # Delay A, linear 0..3000 ms
-    assert value_to_raw(spec, 3000) == RAW_MAX
+    spec = lookup_algorithm(1, 0).knobs[1]  # Delay Mix, confirmed linear 0..100
+    assert value_to_raw(spec, 100) == RAW_MAX
     assert value_to_raw(spec, 0) == 0
+
+
+def test_mix_knob_is_rejected_by_the_pedal_and_has_no_value_in_units():
+    # The pedal's dumps contradict a linear 0..100 Mix, so Mix is raw-only until a curve is derived.
+    state = decode(CAPTURED_DUMP)
+    mix = state.knobs[0]
+
+    assert mix.scale == "unknown"
+    assert mix.value is None
+    with pytest.raises(ValueError, match="no known scale"):
+        encode_knob(state, 1, 50)
+
+
+def test_confirmed_knobs_are_marked_verified():
+    delay_mix = lookup_algorithm(1, 0).knobs[1]
+    assert delay_mix.verified is True

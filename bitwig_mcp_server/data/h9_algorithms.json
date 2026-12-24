@@ -6,8 +6,9 @@
         "lord-carlos/eventide-h9-control, h9control/domain/algorithms.py: 51 of 52 algorithms; no Looper. Its knob order is not physical, so it was not used for knob order."
     ],
     "_scales": {
-        "linear": "raw 0..0x7FE0 maps linearly to min..max (bipolar ranges have negative min). UNVERIFIED: verified false until checked on the pedal. Only knob 2 of the one captured dump matched it exactly; knob 1 (Mix) did not (see the PR).",
-        "unknown": "no documented mapping. Keep the raw value. Discrete knobs also list their options."
+        "linear": "raw 0..0x7FE0 maps linearly to min..max. verified true only where every dump in the backup (2026-12-24) agrees within 0.5% of the range; the others are unverified.",
+        "unknown": "no mapping that the dumps support. Keep the raw value; discrete knobs also list their options. Knobs with a note were rejected: the pedal's own readings contradict the guide's range.",
+        "tempo": "Delay-time readings switch to note values when the dump's line-3 flag is 1, so delay times are only checked on flag-0 presets."
     },
     "algorithms": [
         {
@@ -20,11 +21,12 @@
                 {
                     "knob": 1,
                     "name": "Mix",
-                    "scale": "linear",
+                    "scale": "unknown",
                     "unit": "",
-                    "min": 0.0,
-                    "max": 100.0,
-                    "verified": false
+                    "min": null,
+                    "max": null,
+                    "verified": false,
+                    "note": "documented linear range contradicted by the pedal's dumps; raw value only"
                 },
                 {
                     "knob": 2,
@@ -33,7 +35,7 @@
                     "unit": "",
                     "min": 0.0,
                     "max": 100.0,
-                    "verified": false
+                    "verified": true
                 },
                 {
                     "knob": 3,
@@ -92,20 +94,22 @@
                 {
                     "knob": 9,
                     "name": "Mod Speed",
-                    "scale": "linear",
-                    "unit": "Hz",
-                    "min": 0.0,
-                    "max": 5.0,
-                    "verified": false
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false,
+                    "note": "documented linear range contradicted by the pedal's dumps; raw value only"
                 },
                 {
                     "knob": 10,
                     "name": "Filter",
-                    "scale": "linear",
+                    "scale": "unknown",
                     "unit": "",
-                    "min": 0.0,
-                    "max": 100.0,
-                    "verified": false
+                    "min": null,
+                    "max": null,
+                    "verified": false,
+                    "note": "documented linear range contradicted by the pedal's dumps; raw value only"
                 }
             ]
         },
@@ -119,11 +123,12 @@
                 {
                     "knob": 1,
                     "name": "Mix",
-                    "scale": "linear",
+                    "scale": "unknown",
                     "unit": "",
-                    "min": 0.0,
-                    "max": 100.0,
-                    "verified": false
+                    "min": null,
+                    "max": null,
+                    "verified": false,
+                    "note": "documented linear range contradicted by the pedal's dumps; raw value only"
                 },
                 {
                     "knob": 2,
@@ -132,25 +137,27 @@
                     "unit": "",
                     "min": 0.0,
                     "max": 100.0,
-                    "verified": false
+                    "verified": true
                 },
                 {
                     "knob": 3,
                     "name": "Delay A",
-                    "scale": "linear",
-                    "unit": "ms",
-                    "min": 0.0,
-                    "max": 3000.0,
-                    "verified": false
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false,
+                    "note": "documented linear range contradicted by the pedal's dumps; raw value only"
                 },
                 {
                     "knob": 4,
                     "name": "Delay B",
-                    "scale": "linear",
-                    "unit": "ms",
-                    "min": 0.0,
-                    "max": 3000.0,
-                    "verified": false
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false,
+                    "note": "documented linear range contradicted by the pedal's dumps; raw value only"
                 },
                 {
                     "knob": 5,
@@ -191,11 +198,12 @@
                 {
                     "knob": 9,
                     "name": "Mod Speed",
-                    "scale": "linear",
-                    "unit": "Hz",
-                    "min": 0.0,
-                    "max": 5.0,
-                    "verified": false
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false,
+                    "note": "documented linear range contradicted by the pedal's dumps; raw value only"
                 },
                 {
                     "knob": 10,
@@ -204,7 +212,7 @@
                     "unit": "",
                     "min": 0.0,
                     "max": 100.0,
-                    "verified": false
+                    "verified": true
                 }
             ]
         },
@@ -218,11 +226,12 @@
                 {
                     "knob": 1,
                     "name": "Mix",
-                    "scale": "linear",
+                    "scale": "unknown",
                     "unit": "",
-                    "min": 0.0,
-                    "max": 100.0,
-                    "verified": false
+                    "min": null,
+                    "max": null,
+                    "verified": false,
+                    "note": "documented linear range contradicted by the pedal's dumps; raw value only"
                 },
                 {
                     "knob": 2,
@@ -231,25 +240,27 @@
                     "unit": "",
                     "min": 0.0,
                     "max": 100.0,
-                    "verified": false
+                    "verified": true
                 },
                 {
                     "knob": 3,
                     "name": "Delay A",
-                    "scale": "linear",
-                    "unit": "ms",
-                    "min": 0.0,
-                    "max": 3000.0,
-                    "verified": false
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false,
+                    "note": "documented linear range contradicted by the pedal's dumps; raw value only"
                 },
                 {
                     "knob": 4,
                     "name": "Delay B",
-                    "scale": "linear",
-                    "unit": "ms",
-                    "min": 0.0,
-                    "max": 3000.0,
-                    "verified": false
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false,
+                    "note": "documented linear range contradicted by the pedal's dumps; raw value only"
                 },
                 {
                     "knob": 5,
@@ -276,7 +287,7 @@
                     "unit": "",
                     "min": 0.0,
                     "max": 10.0,
-                    "verified": false
+                    "verified": true
                 },
                 {
                     "knob": 8,
@@ -285,7 +296,7 @@
                     "unit": "",
                     "min": 0.0,
                     "max": 10.0,
-                    "verified": false
+                    "verified": true
                 },
                 {
                     "knob": 9,
@@ -294,7 +305,7 @@
                     "unit": "",
                     "min": 0.0,
                     "max": 10.0,
-                    "verified": false
+                    "verified": true
                 },
                 {
                     "knob": 10,
@@ -303,7 +314,7 @@
                     "unit": "",
                     "min": 0.0,
                     "max": 100.0,
-                    "verified": false
+                    "verified": true
                 }
             ]
         },
@@ -317,11 +328,12 @@
                 {
                     "knob": 1,
                     "name": "Mix",
-                    "scale": "linear",
+                    "scale": "unknown",
                     "unit": "",
-                    "min": 0.0,
-                    "max": 100.0,
-                    "verified": false
+                    "min": null,
+                    "max": null,
+                    "verified": false,
+                    "note": "documented linear range contradicted by the pedal's dumps; raw value only"
                 },
                 {
                     "knob": 2,
@@ -335,20 +347,22 @@
                 {
                     "knob": 3,
                     "name": "Delay A",
-                    "scale": "linear",
-                    "unit": "ms",
-                    "min": 0.0,
-                    "max": 3000.0,
-                    "verified": false
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false,
+                    "note": "documented linear range contradicted by the pedal's dumps; raw value only"
                 },
                 {
                     "knob": 4,
                     "name": "Delay B",
-                    "scale": "linear",
-                    "unit": "ms",
-                    "min": 0.0,
-                    "max": 3000.0,
-                    "verified": false
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false,
+                    "note": "documented linear range contradicted by the pedal's dumps; raw value only"
                 },
                 {
                     "knob": 5,
@@ -400,11 +414,12 @@
                 {
                     "knob": 9,
                     "name": "Mod Speed",
-                    "scale": "linear",
-                    "unit": "Hz",
-                    "min": 0.0,
-                    "max": 5.0,
-                    "verified": false
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false,
+                    "note": "documented linear range contradicted by the pedal's dumps; raw value only"
                 },
                 {
                     "knob": 10,
@@ -427,11 +442,12 @@
                 {
                     "knob": 1,
                     "name": "Mix",
-                    "scale": "linear",
+                    "scale": "unknown",
                     "unit": "",
-                    "min": 0.0,
-                    "max": 100.0,
-                    "verified": false
+                    "min": null,
+                    "max": null,
+                    "verified": false,
+                    "note": "documented linear range contradicted by the pedal's dumps; raw value only"
                 },
                 {
                     "knob": 2,
@@ -454,11 +470,12 @@
                 {
                     "knob": 4,
                     "name": "Delay B",
-                    "scale": "linear",
-                    "unit": "ms",
-                    "min": 0.0,
-                    "max": 3000.0,
-                    "verified": false
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false,
+                    "note": "documented linear range contradicted by the pedal's dumps; raw value only"
                 },
                 {
                     "knob": 5,
@@ -490,29 +507,32 @@
                 {
                     "knob": 8,
                     "name": "Threshold",
-                    "scale": "linear",
-                    "unit": "dB",
-                    "min": -66.0,
-                    "max": -36.0,
-                    "verified": false
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false,
+                    "note": "documented linear range contradicted by the pedal's dumps; raw value only"
                 },
                 {
                     "knob": 9,
                     "name": "Release",
-                    "scale": "linear",
-                    "unit": "ms",
-                    "min": 10.0,
-                    "max": 500.0,
-                    "verified": false
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false,
+                    "note": "documented linear range contradicted by the pedal's dumps; raw value only"
                 },
                 {
                     "knob": 10,
                     "name": "Filter",
-                    "scale": "linear",
+                    "scale": "unknown",
                     "unit": "",
-                    "min": 0.0,
-                    "max": 100.0,
-                    "verified": false
+                    "min": null,
+                    "max": null,
+                    "verified": false,
+                    "note": "documented linear range contradicted by the pedal's dumps; raw value only"
                 }
             ]
         },
@@ -526,11 +546,12 @@
                 {
                     "knob": 1,
                     "name": "Mix",
-                    "scale": "linear",
+                    "scale": "unknown",
                     "unit": "",
-                    "min": 0.0,
-                    "max": 100.0,
-                    "verified": false
+                    "min": null,
+                    "max": null,
+                    "verified": false,
+                    "note": "documented linear range contradicted by the pedal's dumps; raw value only"
                 },
                 {
                     "knob": 2,
@@ -539,25 +560,27 @@
                     "unit": "",
                     "min": 0.0,
                     "max": 100.0,
-                    "verified": false
+                    "verified": true
                 },
                 {
                     "knob": 3,
                     "name": "Delay A",
-                    "scale": "linear",
-                    "unit": "ms",
-                    "min": 0.0,
-                    "max": 3000.0,
-                    "verified": false
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false,
+                    "note": "documented linear range contradicted by the pedal's dumps; raw value only"
                 },
                 {
                     "knob": 4,
                     "name": "Delay B",
-                    "scale": "linear",
-                    "unit": "ms",
-                    "min": 0.0,
-                    "max": 3000.0,
-                    "verified": false
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false,
+                    "note": "documented linear range contradicted by the pedal's dumps; raw value only"
                 },
                 {
                     "knob": 5,
@@ -584,7 +607,7 @@
                     "unit": "",
                     "min": 0.0,
                     "max": 10.0,
-                    "verified": false
+                    "verified": true
                 },
                 {
                     "knob": 8,
@@ -598,11 +621,12 @@
                 {
                     "knob": 9,
                     "name": "Mod Speed",
-                    "scale": "linear",
-                    "unit": "Hz",
-                    "min": 0.0,
-                    "max": 5.0,
-                    "verified": false
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false,
+                    "note": "documented linear range contradicted by the pedal's dumps; raw value only"
                 },
                 {
                     "knob": 10,
@@ -626,11 +650,12 @@
                 {
                     "knob": 1,
                     "name": "Mix",
-                    "scale": "linear",
+                    "scale": "unknown",
                     "unit": "",
-                    "min": 0.0,
-                    "max": 100.0,
-                    "verified": false
+                    "min": null,
+                    "max": null,
+                    "verified": false,
+                    "note": "documented linear range contradicted by the pedal's dumps; raw value only"
                 },
                 {
                     "knob": 2,
@@ -639,25 +664,27 @@
                     "unit": "",
                     "min": 0.0,
                     "max": 100.0,
-                    "verified": false
+                    "verified": true
                 },
                 {
                     "knob": 3,
                     "name": "Delay A",
-                    "scale": "linear",
-                    "unit": "ms",
-                    "min": 0.0,
-                    "max": 3000.0,
-                    "verified": false
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false,
+                    "note": "documented linear range contradicted by the pedal's dumps; raw value only"
                 },
                 {
                     "knob": 4,
                     "name": "Delay B",
-                    "scale": "linear",
-                    "unit": "ms",
-                    "min": 0.0,
-                    "max": 3000.0,
-                    "verified": false
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false,
+                    "note": "documented linear range contradicted by the pedal's dumps; raw value only"
                 },
                 {
                     "knob": 5,
@@ -709,11 +736,12 @@
                 {
                     "knob": 9,
                     "name": "Mod Speed",
-                    "scale": "linear",
-                    "unit": "Hz",
-                    "min": 0.0,
-                    "max": 5.0,
-                    "verified": false
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false,
+                    "note": "documented linear range contradicted by the pedal's dumps; raw value only"
                 },
                 {
                     "knob": 10,
@@ -722,7 +750,7 @@
                     "unit": "",
                     "min": 0.0,
                     "max": 100.0,
-                    "verified": false
+                    "verified": true
                 }
             ]
         },
@@ -736,11 +764,12 @@
                 {
                     "knob": 1,
                     "name": "Mix",
-                    "scale": "linear",
+                    "scale": "unknown",
                     "unit": "",
-                    "min": 0.0,
-                    "max": 100.0,
-                    "verified": false
+                    "min": null,
+                    "max": null,
+                    "verified": false,
+                    "note": "documented linear range contradicted by the pedal's dumps; raw value only"
                 },
                 {
                     "knob": 2,
@@ -1015,11 +1044,12 @@
                 {
                     "knob": 10,
                     "name": "Filter",
-                    "scale": "linear",
+                    "scale": "unknown",
                     "unit": "",
-                    "min": 0.0,
-                    "max": 100.0,
-                    "verified": false
+                    "min": null,
+                    "max": null,
+                    "verified": false,
+                    "note": "documented linear range contradicted by the pedal's dumps; raw value only"
                 }
             ]
         },
@@ -1654,11 +1684,12 @@
                 {
                     "knob": 1,
                     "name": "Mix",
-                    "scale": "linear",
+                    "scale": "unknown",
                     "unit": "",
-                    "min": 0.0,
-                    "max": 100.0,
-                    "verified": false
+                    "min": null,
+                    "max": null,
+                    "verified": false,
+                    "note": "documented linear range contradicted by the pedal's dumps; raw value only"
                 },
                 {
                     "knob": 2,
@@ -1691,11 +1722,12 @@
                 {
                     "knob": 5,
                     "name": "Rot/Hrn Mix",
-                    "scale": "linear",
+                    "scale": "unknown",
                     "unit": "",
-                    "min": 0.0,
-                    "max": 100.0,
-                    "verified": false
+                    "min": null,
+                    "max": null,
+                    "verified": false,
+                    "note": "documented linear range contradicted by the pedal's dumps; raw value only"
                 },
                 {
                     "knob": 6,
@@ -2258,11 +2290,12 @@
                 {
                     "knob": 1,
                     "name": "Mix",
-                    "scale": "linear",
+                    "scale": "unknown",
                     "unit": "",
-                    "min": 0.0,
-                    "max": 100.0,
-                    "verified": false
+                    "min": null,
+                    "max": null,
+                    "verified": false,
+                    "note": "documented linear range contradicted by the pedal's dumps; raw value only"
                 },
                 {
                     "knob": 2,
@@ -2357,11 +2390,12 @@
                 {
                     "knob": 1,
                     "name": "Mix",
-                    "scale": "linear",
+                    "scale": "unknown",
                     "unit": "",
-                    "min": 0.0,
-                    "max": 100.0,
-                    "verified": false
+                    "min": null,
+                    "max": null,
+                    "verified": false,
+                    "note": "documented linear range contradicted by the pedal's dumps; raw value only"
                 },
                 {
                     "knob": 2,
@@ -2456,11 +2490,12 @@
                 {
                     "knob": 1,
                     "name": "Mix",
-                    "scale": "linear",
+                    "scale": "unknown",
                     "unit": "",
-                    "min": 0.0,
-                    "max": 100.0,
-                    "verified": false
+                    "min": null,
+                    "max": null,
+                    "verified": false,
+                    "note": "documented linear range contradicted by the pedal's dumps; raw value only"
                 },
                 {
                     "knob": 2,
@@ -2474,38 +2509,42 @@
                 {
                     "knob": 3,
                     "name": "Pitch A",
-                    "scale": "linear",
-                    "unit": "cents",
-                    "min": -3600.0,
-                    "max": 3600.0,
-                    "verified": false
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false,
+                    "note": "documented linear range contradicted by the pedal's dumps; raw value only"
                 },
                 {
                     "knob": 4,
                     "name": "Pitch B",
-                    "scale": "linear",
-                    "unit": "cents",
-                    "min": -3600.0,
-                    "max": 3600.0,
-                    "verified": false
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false,
+                    "note": "documented linear range contradicted by the pedal's dumps; raw value only"
                 },
                 {
                     "knob": 5,
                     "name": "Delay A",
-                    "scale": "linear",
-                    "unit": "ms",
-                    "min": 0.0,
-                    "max": 3000.0,
-                    "verified": false
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false,
+                    "note": "documented linear range contradicted by the pedal's dumps; raw value only"
                 },
                 {
                     "knob": 6,
                     "name": "Delay B",
-                    "scale": "linear",
-                    "unit": "ms",
-                    "min": 0.0,
-                    "max": 3000.0,
-                    "verified": false
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false,
+                    "note": "documented linear range contradicted by the pedal's dumps; raw value only"
                 },
                 {
                     "knob": 7,
@@ -2570,7 +2609,7 @@
                     "unit": "",
                     "min": 0.0,
                     "max": 100.0,
-                    "verified": false
+                    "verified": true
                 },
                 {
                     "knob": 2,
@@ -2584,20 +2623,22 @@
                 {
                     "knob": 3,
                     "name": "Pitch A",
-                    "scale": "linear",
-                    "unit": "cents",
-                    "min": 0.0,
-                    "max": 50.0,
-                    "verified": false
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false,
+                    "note": "documented linear range contradicted by the pedal's dumps; raw value only"
                 },
                 {
                     "knob": 4,
                     "name": "Pitch B",
-                    "scale": "linear",
-                    "unit": "cents",
-                    "min": -50.0,
-                    "max": 0.0,
-                    "verified": false
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false,
+                    "note": "documented linear range contradicted by the pedal's dumps; raw value only"
                 },
                 {
                     "knob": 5,
@@ -2606,16 +2647,17 @@
                     "unit": "ms",
                     "min": 0.0,
                     "max": 3000.0,
-                    "verified": false
+                    "verified": true
                 },
                 {
                     "knob": 6,
                     "name": "Delay B",
-                    "scale": "linear",
-                    "unit": "ms",
-                    "min": 0.0,
-                    "max": 3000.0,
-                    "verified": false
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false,
+                    "note": "documented linear range contradicted by the pedal's dumps; raw value only"
                 },
                 {
                     "knob": 7,
@@ -2665,11 +2707,12 @@
                 {
                     "knob": 1,
                     "name": "Mix",
-                    "scale": "linear",
+                    "scale": "unknown",
                     "unit": "",
-                    "min": 0.0,
-                    "max": 100.0,
-                    "verified": false
+                    "min": null,
+                    "max": null,
+                    "verified": false,
+                    "note": "documented linear range contradicted by the pedal's dumps; raw value only"
                 },
                 {
                     "knob": 2,
@@ -2701,20 +2744,22 @@
                 {
                     "knob": 5,
                     "name": "Delay A",
-                    "scale": "linear",
-                    "unit": "ms",
-                    "min": 0.0,
-                    "max": 3000.0,
-                    "verified": false
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false,
+                    "note": "documented linear range contradicted by the pedal's dumps; raw value only"
                 },
                 {
                     "knob": 6,
                     "name": "Delay B",
-                    "scale": "linear",
-                    "unit": "ms",
-                    "min": 0.0,
-                    "max": 3000.0,
-                    "verified": false
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false,
+                    "note": "documented linear range contradicted by the pedal's dumps; raw value only"
                 },
                 {
                     "knob": 7,
@@ -2964,11 +3009,12 @@
                 {
                     "knob": 1,
                     "name": "Mix",
-                    "scale": "linear",
+                    "scale": "unknown",
                     "unit": "",
-                    "min": 0.0,
-                    "max": 100.0,
-                    "verified": false
+                    "min": null,
+                    "max": null,
+                    "verified": false,
+                    "note": "documented linear range contradicted by the pedal's dumps; raw value only"
                 },
                 {
                     "knob": 2,
@@ -3268,11 +3314,12 @@
                 {
                     "knob": 1,
                     "name": "Mix",
-                    "scale": "linear",
+                    "scale": "unknown",
                     "unit": "",
-                    "min": 0.0,
-                    "max": 100.0,
-                    "verified": false
+                    "min": null,
+                    "max": null,
+                    "verified": false,
+                    "note": "documented linear range contradicted by the pedal's dumps; raw value only"
                 },
                 {
                     "knob": 2,
@@ -3308,7 +3355,7 @@
                     "unit": "",
                     "min": -100.0,
                     "max": 100.0,
-                    "verified": false
+                    "verified": true
                 },
                 {
                     "knob": 6,
@@ -3317,7 +3364,7 @@
                     "unit": "",
                     "min": -100.0,
                     "max": 100.0,
-                    "verified": false
+                    "verified": true
                 },
                 {
                     "knob": 7,
@@ -3353,7 +3400,7 @@
                     "unit": "",
                     "min": -100.0,
                     "max": 100.0,
-                    "verified": false
+                    "verified": true
                 }
             ]
         },
@@ -3466,11 +3513,12 @@
                 {
                     "knob": 1,
                     "name": "Mix",
-                    "scale": "linear",
+                    "scale": "unknown",
                     "unit": "",
-                    "min": 0.0,
-                    "max": 100.0,
-                    "verified": false
+                    "min": null,
+                    "max": null,
+                    "verified": false,
+                    "note": "documented linear range contradicted by the pedal's dumps; raw value only"
                 },
                 {
                     "knob": 2,
@@ -3565,11 +3613,12 @@
                 {
                     "knob": 1,
                     "name": "Mix",
-                    "scale": "linear",
+                    "scale": "unknown",
                     "unit": "",
-                    "min": 0.0,
-                    "max": 100.0,
-                    "verified": false
+                    "min": null,
+                    "max": null,
+                    "verified": false,
+                    "note": "documented linear range contradicted by the pedal's dumps; raw value only"
                 },
                 {
                     "knob": 2,
@@ -3665,11 +3714,12 @@
                 {
                     "knob": 1,
                     "name": "Mix",
-                    "scale": "linear",
+                    "scale": "unknown",
                     "unit": "",
-                    "min": 0.0,
-                    "max": 100.0,
-                    "verified": false
+                    "min": null,
+                    "max": null,
+                    "verified": false,
+                    "note": "documented linear range contradicted by the pedal's dumps; raw value only"
                 },
                 {
                     "knob": 2,
@@ -3737,11 +3787,12 @@
                 {
                     "knob": 9,
                     "name": "ABMix",
-                    "scale": "linear",
+                    "scale": "unknown",
                     "unit": "",
-                    "min": 0.0,
-                    "max": 100.0,
-                    "verified": false
+                    "min": null,
+                    "max": null,
+                    "verified": false,
+                    "note": "documented linear range contradicted by the pedal's dumps; raw value only"
                 },
                 {
                     "knob": 10,
@@ -3764,11 +3815,12 @@
                 {
                     "knob": 1,
                     "name": "Mix",
-                    "scale": "linear",
+                    "scale": "unknown",
                     "unit": "",
-                    "min": 0.0,
-                    "max": 100.0,
-                    "verified": false
+                    "min": null,
+                    "max": null,
+                    "verified": false,
+                    "note": "documented linear range contradicted by the pedal's dumps; raw value only"
                 },
                 {
                     "knob": 2,
@@ -3863,11 +3915,12 @@
                 {
                     "knob": 1,
                     "name": "Mix",
-                    "scale": "linear",
+                    "scale": "unknown",
                     "unit": "",
-                    "min": 0.0,
-                    "max": 100.0,
-                    "verified": false
+                    "min": null,
+                    "max": null,
+                    "verified": false,
+                    "note": "documented linear range contradicted by the pedal's dumps; raw value only"
                 },
                 {
                     "knob": 2,
@@ -3903,7 +3956,7 @@
                     "unit": "",
                     "min": -100.0,
                     "max": 100.0,
-                    "verified": false
+                    "verified": true
                 },
                 {
                     "knob": 6,
@@ -3912,7 +3965,7 @@
                     "unit": "",
                     "min": -100.0,
                     "max": 100.0,
-                    "verified": false
+                    "verified": true
                 },
                 {
                     "knob": 7,
@@ -3935,11 +3988,12 @@
                 {
                     "knob": 9,
                     "name": "Chorus Mix",
-                    "scale": "linear",
+                    "scale": "unknown",
                     "unit": "",
-                    "min": 0.0,
-                    "max": 100.0,
-                    "verified": false
+                    "min": null,
+                    "max": null,
+                    "verified": false,
+                    "note": "documented linear range contradicted by the pedal's dumps; raw value only"
                 },
                 {
                     "knob": 10,
@@ -3962,11 +4016,12 @@
                 {
                     "knob": 1,
                     "name": "Mix",
-                    "scale": "linear",
+                    "scale": "unknown",
                     "unit": "",
-                    "min": 0.0,
-                    "max": 100.0,
-                    "verified": false
+                    "min": null,
+                    "max": null,
+                    "verified": false,
+                    "note": "documented linear range contradicted by the pedal's dumps; raw value only"
                 },
                 {
                     "knob": 2,
@@ -4002,7 +4057,7 @@
                     "unit": "",
                     "min": -100.0,
                     "max": 100.0,
-                    "verified": false
+                    "verified": true
                 },
                 {
                     "knob": 6,
@@ -4011,7 +4066,7 @@
                     "unit": "",
                     "min": -100.0,
                     "max": 100.0,
-                    "verified": false
+                    "verified": true
                 },
                 {
                     "knob": 7,
@@ -4061,11 +4116,12 @@
                 {
                     "knob": 1,
                     "name": "Mix",
-                    "scale": "linear",
+                    "scale": "unknown",
                     "unit": "",
-                    "min": 0.0,
-                    "max": 100.0,
-                    "verified": false
+                    "min": null,
+                    "max": null,
+                    "verified": false,
+                    "note": "documented linear range contradicted by the pedal's dumps; raw value only"
                 },
                 {
                     "knob": 2,
@@ -4160,11 +4216,12 @@
                 {
                     "knob": 1,
                     "name": "Mix",
-                    "scale": "linear",
+                    "scale": "unknown",
                     "unit": "",
-                    "min": 0.0,
-                    "max": 100.0,
-                    "verified": false
+                    "min": null,
+                    "max": null,
+                    "verified": false,
+                    "note": "documented linear range contradicted by the pedal's dumps; raw value only"
                 },
                 {
                     "knob": 2,
@@ -4200,7 +4257,7 @@
                     "unit": "",
                     "min": -100.0,
                     "max": 100.0,
-                    "verified": false
+                    "verified": true
                 },
                 {
                     "knob": 6,
@@ -4209,7 +4266,7 @@
                     "unit": "",
                     "min": -100.0,
                     "max": 100.0,
-                    "verified": false
+                    "verified": true
                 },
                 {
                     "knob": 7,
@@ -4369,11 +4426,12 @@
                 {
                     "knob": 1,
                     "name": "Mix",
-                    "scale": "linear",
+                    "scale": "unknown",
                     "unit": "",
-                    "min": 0.0,
-                    "max": 100.0,
-                    "verified": false
+                    "min": null,
+                    "max": null,
+                    "verified": false,
+                    "note": "documented linear range contradicted by the pedal's dumps; raw value only"
                 },
                 {
                     "knob": 2,
@@ -4423,20 +4481,22 @@
                 {
                     "knob": 7,
                     "name": "A-Pitch",
-                    "scale": "linear",
-                    "unit": "¢",
-                    "min": 500.0,
-                    "max": 2400.0,
-                    "verified": false
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false,
+                    "note": "documented linear range contradicted by the pedal's dumps; raw value only"
                 },
                 {
                     "knob": 8,
                     "name": "B-Pitch",
-                    "scale": "linear",
-                    "unit": "¢",
-                    "min": 500.0,
-                    "max": 2400.0,
-                    "verified": false
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false,
+                    "note": "documented linear range contradicted by the pedal's dumps; raw value only"
                 },
                 {
                     "knob": 9,
@@ -4468,11 +4528,12 @@
                 {
                     "knob": 1,
                     "name": "Mix",
-                    "scale": "linear",
+                    "scale": "unknown",
                     "unit": "",
-                    "min": 0.0,
-                    "max": 100.0,
-                    "verified": false
+                    "min": null,
+                    "max": null,
+                    "verified": false,
+                    "note": "documented linear range contradicted by the pedal's dumps; raw value only"
                 },
                 {
                     "knob": 2,
@@ -4567,11 +4628,12 @@
                 {
                     "knob": 1,
                     "name": "Mix",
-                    "scale": "linear",
+                    "scale": "unknown",
                     "unit": "",
-                    "min": 0.0,
-                    "max": 100.0,
-                    "verified": false
+                    "min": null,
+                    "max": null,
+                    "verified": false,
+                    "note": "documented linear range contradicted by the pedal's dumps; raw value only"
                 },
                 {
                     "knob": 2,
@@ -4666,20 +4728,22 @@
                 {
                     "knob": 1,
                     "name": "Gain 1",
-                    "scale": "linear",
-                    "unit": "dB",
-                    "min": -18.0,
-                    "max": 12.0,
-                    "verified": false
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false,
+                    "note": "documented linear range contradicted by the pedal's dumps; raw value only"
                 },
                 {
                     "knob": 2,
                     "name": "Frequency 1",
-                    "scale": "linear",
-                    "unit": "Hz",
-                    "min": 30.0,
-                    "max": 1500.0,
-                    "verified": false
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false,
+                    "note": "documented linear range contradicted by the pedal's dumps; raw value only"
                 },
                 {
                     "knob": 3,
@@ -4693,20 +4757,22 @@
                 {
                     "knob": 4,
                     "name": "Gain 2",
-                    "scale": "linear",
-                    "unit": "dB",
-                    "min": -18.0,
-                    "max": 12.0,
-                    "verified": false
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false,
+                    "note": "documented linear range contradicted by the pedal's dumps; raw value only"
                 },
                 {
                     "knob": 5,
                     "name": "Frequency 2",
-                    "scale": "linear",
-                    "unit": "Hz",
-                    "min": 1000.0,
-                    "max": 9999.0,
-                    "verified": false
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false,
+                    "note": "documented linear range contradicted by the pedal's dumps; raw value only"
                 },
                 {
                     "knob": 6,
@@ -4765,11 +4831,12 @@
                 {
                     "knob": 1,
                     "name": "Mix",
-                    "scale": "linear",
+                    "scale": "unknown",
                     "unit": "",
-                    "min": 0.0,
-                    "max": 100.0,
-                    "verified": false
+                    "min": null,
+                    "max": null,
+                    "verified": false,
+                    "note": "documented linear range contradicted by the pedal's dumps; raw value only"
                 },
                 {
                     "knob": 2,
@@ -4783,11 +4850,12 @@
                 {
                     "knob": 3,
                     "name": "Mod Rate",
-                    "scale": "linear",
-                    "unit": "Hz",
-                    "min": 0.05,
-                    "max": 12.5,
-                    "verified": false
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false,
+                    "note": "documented linear range contradicted by the pedal's dumps; raw value only"
                 },
                 {
                     "knob": 4,
@@ -4828,20 +4896,22 @@
                 {
                     "knob": 8,
                     "name": "Delay A",
-                    "scale": "linear",
-                    "unit": "ms",
-                    "min": 0.0,
-                    "max": 2500.0,
-                    "verified": false
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false,
+                    "note": "documented linear range contradicted by the pedal's dumps; raw value only"
                 },
                 {
                     "knob": 9,
                     "name": "Delay B",
-                    "scale": "linear",
-                    "unit": "ms",
-                    "min": 0.0,
-                    "max": 2500.0,
-                    "verified": false
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false,
+                    "note": "documented linear range contradicted by the pedal's dumps; raw value only"
                 },
                 {
                     "knob": 10,
@@ -4864,11 +4934,12 @@
                 {
                     "knob": 1,
                     "name": "Mix",
-                    "scale": "linear",
+                    "scale": "unknown",
                     "unit": "",
-                    "min": 0.0,
-                    "max": 100.0,
-                    "verified": false
+                    "min": null,
+                    "max": null,
+                    "verified": false,
+                    "note": "documented linear range contradicted by the pedal's dumps; raw value only"
                 },
                 {
                     "knob": 2,
@@ -4967,7 +5038,7 @@
                     "unit": "",
                     "min": 0.0,
                     "max": 100.0,
-                    "verified": false
+                    "verified": true
                 },
                 {
                     "knob": 2,
@@ -5161,11 +5232,12 @@
                 {
                     "knob": 1,
                     "name": "Mix",
-                    "scale": "linear",
+                    "scale": "unknown",
                     "unit": "",
-                    "min": 0.0,
-                    "max": 100.0,
-                    "verified": false
+                    "min": null,
+                    "max": null,
+                    "verified": false,
+                    "note": "documented linear range contradicted by the pedal's dumps; raw value only"
                 },
                 {
                     "knob": 2,
@@ -5370,20 +5442,22 @@
                 {
                     "knob": 1,
                     "name": "Ch/Vib Mix",
-                    "scale": "linear",
+                    "scale": "unknown",
                     "unit": "",
-                    "min": 0.0,
-                    "max": 100.0,
-                    "verified": false
+                    "min": null,
+                    "max": null,
+                    "verified": false,
+                    "note": "documented linear range contradicted by the pedal's dumps; raw value only"
                 },
                 {
                     "knob": 2,
                     "name": "Rate",
-                    "scale": "linear",
-                    "unit": "Hz",
-                    "min": 0.1,
-                    "max": 20.0,
-                    "verified": false
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false,
+                    "note": "documented linear range contradicted by the pedal's dumps; raw value only"
                 },
                 {
                     "knob": 3,
@@ -5415,11 +5489,12 @@
                 {
                     "knob": 6,
                     "name": "Delay",
-                    "scale": "linear",
-                    "unit": "ms",
-                    "min": 0.0,
-                    "max": 200.0,
-                    "verified": false
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false,
+                    "note": "documented linear range contradicted by the pedal's dumps; raw value only"
                 },
                 {
                     "knob": 7,
@@ -5433,11 +5508,12 @@
                 {
                     "knob": 8,
                     "name": "Detune",
-                    "scale": "linear",
-                    "unit": "¢",
-                    "min": -40.0,
-                    "max": 40.0,
-                    "verified": false
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false,
+                    "note": "documented linear range contradicted by the pedal's dumps; raw value only"
                 },
                 {
                     "knob": 9,
