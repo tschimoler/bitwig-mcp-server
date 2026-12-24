@@ -466,6 +466,21 @@ def track_bank_size(controller: BitwigOSCController) -> int:
     return reported if isinstance(reported, int) else get_settings().track_bank_size
 
 
+def track_active(controller: BitwigOSCController, track_index: int) -> bool | None:
+    """Whether Bitwig last reported the track active, or None if it never has."""
+    value = controller.server.get_message(f"/track/{track_index}/activated")
+    if value is None:
+        return None
+    return bool(value)
+
+
+def _active_text(controller: BitwigOSCController, track_index: int) -> str:
+    active = track_active(controller, track_index)
+    if active is None:
+        return "unknown"
+    return "yes" if active else "no"
+
+
 def _read_tracks_resource(
     controller: BitwigOSCController, bank_size: int | None = None
 ) -> str:
@@ -501,7 +516,10 @@ def _read_tracks_resource(
             armed = controller.server.get_message(f"/track/{i}/recarm")
             vu = controller.server.get_message(f"/track/{i}/vu")
 
-            track_info = [f"Track {i}: {name}"]
+            track_info = [
+                f"Track {i}: {name}",
+                f"  Active: {_active_text(controller, i)}",
+            ]
             if volume is not None:
                 track_info.append(f"  Volume: {_volume_text(controller, i, volume)}")
             if pan is not None:
@@ -540,7 +558,11 @@ def _read_track_resource(controller: BitwigOSCController, track_index: int) -> s
     if not name:
         raise ValueError(f"Track {track_index} not found")
 
-    result = [f"Track: {name}", f"Index: {track_index}"]
+    result = [
+        f"Track: {name}",
+        f"Index: {track_index}",
+        f"Active: {_active_text(controller, track_index)}",
+    ]
 
     # Additional track properties
     properties = {

@@ -546,6 +546,22 @@ async def test_activation_that_keeps_failing_is_reported_and_not_armed(activate)
 
 
 @pytest.mark.asyncio
+async def test_inactive_track_after_failed_activation_gets_no_writes(activate):
+    """Bitwig would ignore the writes and still report them, so none are sent."""
+    controller, state = _bitwig()
+    _Window(controller, dropped=range(100))
+
+    text = await _apply_with_window(controller, activate)
+
+    assert (
+        "volume, pan, sends and label were not set, as the track is not active" in text
+    )
+    controller.client.set_track_volume.assert_not_called()
+    controller.client.set_track_pan.assert_not_called()
+    controller.client.rename_track.assert_not_called()
+
+
+@pytest.mark.asyncio
 async def test_active_track_is_not_activated_again(activate):
     controller, state = _bitwig()
     state["/track/2/activated"] = 1
