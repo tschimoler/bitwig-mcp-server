@@ -1003,6 +1003,34 @@ async def test_browser_open_skips_seed_when_data_arrived():
 
     controller.client.refresh.assert_not_called()
     assert "Browser opened to insert device after" in result[0].text
+    assert not controller.server.browser_seeded
+
+
+@pytest.mark.asyncio
+async def test_browser_open_seeds_when_only_results_arrived():
+    """Results that changed since the last session don't stop the seed for filters."""
+    results_only = {k: v for k, v in _BROWSER_DATA.items() if "/result/" in k}
+    controller, state = _browser_seeding_controller()
+    state.update(results_only)
+
+    await execute_tool(controller, "browse_insert_device", {})
+
+    controller.client.refresh.assert_called_once()
+    text = (await execute_tool(controller, "get_browser_state", {}))[0].text
+    assert "1: Category: Instruments" in text
+    controller.client.refresh.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_browser_open_seeds_when_a_filter_has_no_name():
+    """A filter that exists without its name is still missing data."""
+    controller, state = _browser_seeding_controller()
+    state.update(_BROWSER_DATA)
+    del state["/browser/filter/1/name"]
+
+    await execute_tool(controller, "browse_insert_device", {})
+
+    controller.client.refresh.assert_called_once()
 
 
 @pytest.mark.asyncio

@@ -1273,19 +1273,37 @@ def _browser_data_received(controller: BitwigOSCController) -> bool:
     ) or any(get(f"/browser/result/{i}/exists") is not None for i in range(1, 17))
 
 
+def _browser_data_missing(controller: BitwigOSCController) -> bool:
+    """Whether the cached browser is missing filters or results since the server connected.
+
+    DrivenByMoss resends only what changed, so the filters and the results can
+    arrive separately. Any gap counts: no filter name, a filter that exists without
+    its name, or no result.
+    """
+    get = controller.server.get_message
+    filters = range(1, _FILTER_COLUMNS + 1)
+    no_filter_names = all(get(f"/browser/filter/{i}/name") is None for i in filters)
+    unnamed_filter = any(
+        get(f"/browser/filter/{i}/exists") and get(f"/browser/filter/{i}/name") is None
+        for i in filters
+    )
+    no_results = all(get(f"/browser/result/{i}/exists") is None for i in range(1, 17))
+    return no_filter_names or unnamed_filter or no_results
+
+
 async def _seed_browser_once(controller: BitwigOSCController) -> bool:
-    """Seed the browser's filters and results once per server run, if never received.
+    """Seed the browser's filters and results once per server run, if they are missing.
 
     DrivenByMoss sends the browser only when it opens, and then only what changed
     since it last sent it. Values from before a restart never arrive, so an open
-    browser can stay empty. Returns False only if a seed ran and didn't settle.
+    browser can stay empty. The flag is set only when a seed runs, so a skipped
+    check doesn't use up the run's one seed. Returns False only if a seed ran and
+    didn't settle.
     """
     server = controller.server
-    if server.browser_seeded:
+    if server.browser_seeded or not _browser_data_missing(controller):
         return True
     server.browser_seeded = True
-    if _browser_data_received(controller):
-        return True
     return await _seed(controller)
 
 
