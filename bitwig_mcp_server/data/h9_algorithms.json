@@ -1,0 +1,5463 @@
+{
+    "_about": "H9 algorithm catalogue for decoding preset dumps (PRU-36). Knob 1 is the physical top-left knob (Mix on most algorithms); knob k is 'knob k' in H9 numbering. A preset dump is keyed by (module, index). See docs/h9-sysex.md.",
+    "_sources": [
+        "rotadsr/H9-Remote-Plugin, H9RemoteCore/Sources/H9RemoteCore/H9AlgorithmCatalog.swift (MIT). Knob names, order and ranges are transcribed from the Eventide H9 Algorithm Guide V12, which the file cites.",
+        "Eventide H9 Algorithm Guide V12 (checked: all 52 algorithm names and the Hall controls appear in it; not checked control by control).",
+        "lord-carlos/eventide-h9-control, h9control/domain/algorithms.py: 51 of 52 algorithms; no Looper. Its knob order is not physical, so it was not used for knob order."
+    ],
+    "_scales": {
+        "linear": "raw 0..0x7FE0 maps linearly to min..max (bipolar ranges have negative min). UNVERIFIED: verified false until checked on the pedal. Only knob 2 of the one captured dump matched it exactly; knob 1 (Mix) did not (see the PR).",
+        "unknown": "no documented mapping. Keep the raw value. Discrete knobs also list their options."
+    },
+    "algorithms": [
+        {
+            "module": 1,
+            "module_name": "TimeFactor",
+            "index": 0,
+            "name": "Digital Delay",
+            "footswitch": "Repeat",
+            "knobs": [
+                {
+                    "knob": 1,
+                    "name": "Mix",
+                    "scale": "linear",
+                    "unit": "",
+                    "min": 0.0,
+                    "max": 100.0,
+                    "verified": false
+                },
+                {
+                    "knob": 2,
+                    "name": "Delay Mix",
+                    "scale": "linear",
+                    "unit": "",
+                    "min": 0.0,
+                    "max": 100.0,
+                    "verified": false
+                },
+                {
+                    "knob": 3,
+                    "name": "Delay A",
+                    "scale": "linear",
+                    "unit": "ms",
+                    "min": 0.0,
+                    "max": 3000.0,
+                    "verified": false
+                },
+                {
+                    "knob": 4,
+                    "name": "Delay B",
+                    "scale": "linear",
+                    "unit": "ms",
+                    "min": 0.0,
+                    "max": 3000.0,
+                    "verified": false
+                },
+                {
+                    "knob": 5,
+                    "name": "Fdbk A",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 6,
+                    "name": "Fdbk B",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 7,
+                    "name": "Xfade",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 8,
+                    "name": "Mod Depth",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 9,
+                    "name": "Mod Speed",
+                    "scale": "linear",
+                    "unit": "Hz",
+                    "min": 0.0,
+                    "max": 5.0,
+                    "verified": false
+                },
+                {
+                    "knob": 10,
+                    "name": "Filter",
+                    "scale": "linear",
+                    "unit": "",
+                    "min": 0.0,
+                    "max": 100.0,
+                    "verified": false
+                }
+            ]
+        },
+        {
+            "module": 1,
+            "module_name": "TimeFactor",
+            "index": 1,
+            "name": "Vintage Delay",
+            "footswitch": "Repeat",
+            "knobs": [
+                {
+                    "knob": 1,
+                    "name": "Mix",
+                    "scale": "linear",
+                    "unit": "",
+                    "min": 0.0,
+                    "max": 100.0,
+                    "verified": false
+                },
+                {
+                    "knob": 2,
+                    "name": "Delay Mix",
+                    "scale": "linear",
+                    "unit": "",
+                    "min": 0.0,
+                    "max": 100.0,
+                    "verified": false
+                },
+                {
+                    "knob": 3,
+                    "name": "Delay A",
+                    "scale": "linear",
+                    "unit": "ms",
+                    "min": 0.0,
+                    "max": 3000.0,
+                    "verified": false
+                },
+                {
+                    "knob": 4,
+                    "name": "Delay B",
+                    "scale": "linear",
+                    "unit": "ms",
+                    "min": 0.0,
+                    "max": 3000.0,
+                    "verified": false
+                },
+                {
+                    "knob": 5,
+                    "name": "Fdbk A",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 6,
+                    "name": "Fdbk B",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 7,
+                    "name": "Bits",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 8,
+                    "name": "Mod Depth",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 9,
+                    "name": "Mod Speed",
+                    "scale": "linear",
+                    "unit": "Hz",
+                    "min": 0.0,
+                    "max": 5.0,
+                    "verified": false
+                },
+                {
+                    "knob": 10,
+                    "name": "Filter",
+                    "scale": "linear",
+                    "unit": "",
+                    "min": 0.0,
+                    "max": 100.0,
+                    "verified": false
+                }
+            ]
+        },
+        {
+            "module": 1,
+            "module_name": "TimeFactor",
+            "index": 2,
+            "name": "Tape Echo",
+            "footswitch": "Repeat",
+            "knobs": [
+                {
+                    "knob": 1,
+                    "name": "Mix",
+                    "scale": "linear",
+                    "unit": "",
+                    "min": 0.0,
+                    "max": 100.0,
+                    "verified": false
+                },
+                {
+                    "knob": 2,
+                    "name": "Delay Mix",
+                    "scale": "linear",
+                    "unit": "",
+                    "min": 0.0,
+                    "max": 100.0,
+                    "verified": false
+                },
+                {
+                    "knob": 3,
+                    "name": "Delay A",
+                    "scale": "linear",
+                    "unit": "ms",
+                    "min": 0.0,
+                    "max": 3000.0,
+                    "verified": false
+                },
+                {
+                    "knob": 4,
+                    "name": "Delay B",
+                    "scale": "linear",
+                    "unit": "ms",
+                    "min": 0.0,
+                    "max": 3000.0,
+                    "verified": false
+                },
+                {
+                    "knob": 5,
+                    "name": "Fdbk A",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 6,
+                    "name": "Fdbk B",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 7,
+                    "name": "Saturation",
+                    "scale": "linear",
+                    "unit": "",
+                    "min": 0.0,
+                    "max": 10.0,
+                    "verified": false
+                },
+                {
+                    "knob": 8,
+                    "name": "Wow",
+                    "scale": "linear",
+                    "unit": "",
+                    "min": 0.0,
+                    "max": 10.0,
+                    "verified": false
+                },
+                {
+                    "knob": 9,
+                    "name": "Flutter",
+                    "scale": "linear",
+                    "unit": "",
+                    "min": 0.0,
+                    "max": 10.0,
+                    "verified": false
+                },
+                {
+                    "knob": 10,
+                    "name": "Filter",
+                    "scale": "linear",
+                    "unit": "",
+                    "min": 0.0,
+                    "max": 100.0,
+                    "verified": false
+                }
+            ]
+        },
+        {
+            "module": 1,
+            "module_name": "TimeFactor",
+            "index": 3,
+            "name": "Mod Delay",
+            "footswitch": "Repeat",
+            "knobs": [
+                {
+                    "knob": 1,
+                    "name": "Mix",
+                    "scale": "linear",
+                    "unit": "",
+                    "min": 0.0,
+                    "max": 100.0,
+                    "verified": false
+                },
+                {
+                    "knob": 2,
+                    "name": "Delay Mix",
+                    "scale": "linear",
+                    "unit": "",
+                    "min": 0.0,
+                    "max": 100.0,
+                    "verified": false
+                },
+                {
+                    "knob": 3,
+                    "name": "Delay A",
+                    "scale": "linear",
+                    "unit": "ms",
+                    "min": 0.0,
+                    "max": 3000.0,
+                    "verified": false
+                },
+                {
+                    "knob": 4,
+                    "name": "Delay B",
+                    "scale": "linear",
+                    "unit": "ms",
+                    "min": 0.0,
+                    "max": 3000.0,
+                    "verified": false
+                },
+                {
+                    "knob": 5,
+                    "name": "Fdbk A",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 6,
+                    "name": "Fdbk B",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 7,
+                    "name": "Mod Shape",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "options": [
+                        "Sine",
+                        "Triangle",
+                        "Peak",
+                        "Random",
+                        "Square",
+                        "Ramp",
+                        "SmpHld",
+                        "Envelope",
+                        "ADSR"
+                    ],
+                    "verified": false
+                },
+                {
+                    "knob": 8,
+                    "name": "Mod Depth",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 9,
+                    "name": "Mod Speed",
+                    "scale": "linear",
+                    "unit": "Hz",
+                    "min": 0.0,
+                    "max": 5.0,
+                    "verified": false
+                },
+                {
+                    "knob": 10,
+                    "name": "Filter",
+                    "scale": "linear",
+                    "unit": "",
+                    "min": -100.0,
+                    "max": 100.0,
+                    "verified": false
+                }
+            ]
+        },
+        {
+            "module": 1,
+            "module_name": "TimeFactor",
+            "index": 4,
+            "name": "Ducked Delay",
+            "footswitch": "Repeat",
+            "knobs": [
+                {
+                    "knob": 1,
+                    "name": "Mix",
+                    "scale": "linear",
+                    "unit": "",
+                    "min": 0.0,
+                    "max": 100.0,
+                    "verified": false
+                },
+                {
+                    "knob": 2,
+                    "name": "Delay Mix",
+                    "scale": "linear",
+                    "unit": "",
+                    "min": 0.0,
+                    "max": 100.0,
+                    "verified": false
+                },
+                {
+                    "knob": 3,
+                    "name": "Delay A",
+                    "scale": "linear",
+                    "unit": "ms",
+                    "min": 0.0,
+                    "max": 3000.0,
+                    "verified": false
+                },
+                {
+                    "knob": 4,
+                    "name": "Delay B",
+                    "scale": "linear",
+                    "unit": "ms",
+                    "min": 0.0,
+                    "max": 3000.0,
+                    "verified": false
+                },
+                {
+                    "knob": 5,
+                    "name": "Fdbk A",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 6,
+                    "name": "Fdbk B",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 7,
+                    "name": "Ratio",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 8,
+                    "name": "Threshold",
+                    "scale": "linear",
+                    "unit": "dB",
+                    "min": -66.0,
+                    "max": -36.0,
+                    "verified": false
+                },
+                {
+                    "knob": 9,
+                    "name": "Release",
+                    "scale": "linear",
+                    "unit": "ms",
+                    "min": 10.0,
+                    "max": 500.0,
+                    "verified": false
+                },
+                {
+                    "knob": 10,
+                    "name": "Filter",
+                    "scale": "linear",
+                    "unit": "",
+                    "min": 0.0,
+                    "max": 100.0,
+                    "verified": false
+                }
+            ]
+        },
+        {
+            "module": 1,
+            "module_name": "TimeFactor",
+            "index": 5,
+            "name": "Band Delay",
+            "footswitch": "Repeat",
+            "knobs": [
+                {
+                    "knob": 1,
+                    "name": "Mix",
+                    "scale": "linear",
+                    "unit": "",
+                    "min": 0.0,
+                    "max": 100.0,
+                    "verified": false
+                },
+                {
+                    "knob": 2,
+                    "name": "Delay Mix",
+                    "scale": "linear",
+                    "unit": "",
+                    "min": 0.0,
+                    "max": 100.0,
+                    "verified": false
+                },
+                {
+                    "knob": 3,
+                    "name": "Delay A",
+                    "scale": "linear",
+                    "unit": "ms",
+                    "min": 0.0,
+                    "max": 3000.0,
+                    "verified": false
+                },
+                {
+                    "knob": 4,
+                    "name": "Delay B",
+                    "scale": "linear",
+                    "unit": "ms",
+                    "min": 0.0,
+                    "max": 3000.0,
+                    "verified": false
+                },
+                {
+                    "knob": 5,
+                    "name": "Fdbk A",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 6,
+                    "name": "Fdbk B",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 7,
+                    "name": "Resonance",
+                    "scale": "linear",
+                    "unit": "",
+                    "min": 0.0,
+                    "max": 10.0,
+                    "verified": false
+                },
+                {
+                    "knob": 8,
+                    "name": "Mod Depth",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 9,
+                    "name": "Mod Speed",
+                    "scale": "linear",
+                    "unit": "Hz",
+                    "min": 0.0,
+                    "max": 5.0,
+                    "verified": false
+                },
+                {
+                    "knob": 10,
+                    "name": "Filter",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "options": ["Low Pass", "Band Pass", "Hi Pass"],
+                    "verified": false
+                }
+            ]
+        },
+        {
+            "module": 1,
+            "module_name": "TimeFactor",
+            "index": 6,
+            "name": "Filter Pong",
+            "footswitch": "Repeat",
+            "knobs": [
+                {
+                    "knob": 1,
+                    "name": "Mix",
+                    "scale": "linear",
+                    "unit": "",
+                    "min": 0.0,
+                    "max": 100.0,
+                    "verified": false
+                },
+                {
+                    "knob": 2,
+                    "name": "Delay Mix",
+                    "scale": "linear",
+                    "unit": "",
+                    "min": 0.0,
+                    "max": 100.0,
+                    "verified": false
+                },
+                {
+                    "knob": 3,
+                    "name": "Delay A",
+                    "scale": "linear",
+                    "unit": "ms",
+                    "min": 0.0,
+                    "max": 3000.0,
+                    "verified": false
+                },
+                {
+                    "knob": 4,
+                    "name": "Delay B",
+                    "scale": "linear",
+                    "unit": "ms",
+                    "min": 0.0,
+                    "max": 3000.0,
+                    "verified": false
+                },
+                {
+                    "knob": 5,
+                    "name": "Fdbk A",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 6,
+                    "name": "Slur",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 7,
+                    "name": "Mod Shape",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "options": [
+                        "Sine",
+                        "Triangle",
+                        "Peak",
+                        "Random",
+                        "Square",
+                        "Ramp",
+                        "SmpHld",
+                        "Envelope",
+                        "ADSR"
+                    ],
+                    "verified": false
+                },
+                {
+                    "knob": 8,
+                    "name": "Mod Depth",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 9,
+                    "name": "Mod Speed",
+                    "scale": "linear",
+                    "unit": "Hz",
+                    "min": 0.0,
+                    "max": 5.0,
+                    "verified": false
+                },
+                {
+                    "knob": 10,
+                    "name": "Filter",
+                    "scale": "linear",
+                    "unit": "",
+                    "min": 0.0,
+                    "max": 100.0,
+                    "verified": false
+                }
+            ]
+        },
+        {
+            "module": 1,
+            "module_name": "TimeFactor",
+            "index": 7,
+            "name": "MultiTap",
+            "footswitch": "Repeat",
+            "knobs": [
+                {
+                    "knob": 1,
+                    "name": "Mix",
+                    "scale": "linear",
+                    "unit": "",
+                    "min": 0.0,
+                    "max": 100.0,
+                    "verified": false
+                },
+                {
+                    "knob": 2,
+                    "name": "Delay Mix",
+                    "scale": "linear",
+                    "unit": "",
+                    "min": 0.0,
+                    "max": 100.0,
+                    "verified": false
+                },
+                {
+                    "knob": 3,
+                    "name": "Delay A",
+                    "scale": "linear",
+                    "unit": "ms",
+                    "min": 0.0,
+                    "max": 3000.0,
+                    "verified": false
+                },
+                {
+                    "knob": 4,
+                    "name": "Delay B",
+                    "scale": "linear",
+                    "unit": "ms",
+                    "min": 0.0,
+                    "max": 3000.0,
+                    "verified": false
+                },
+                {
+                    "knob": 5,
+                    "name": "Fdbk A",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 6,
+                    "name": "Fdbk B",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 7,
+                    "name": "Slur",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 8,
+                    "name": "Taper",
+                    "scale": "linear",
+                    "unit": "",
+                    "min": -10.0,
+                    "max": 10.0,
+                    "verified": false
+                },
+                {
+                    "knob": 9,
+                    "name": "Spread",
+                    "scale": "linear",
+                    "unit": "",
+                    "min": 0.0,
+                    "max": 10.0,
+                    "verified": false
+                },
+                {
+                    "knob": 10,
+                    "name": "Filter",
+                    "scale": "linear",
+                    "unit": "",
+                    "min": 0.0,
+                    "max": 100.0,
+                    "verified": false
+                }
+            ]
+        },
+        {
+            "module": 1,
+            "module_name": "TimeFactor",
+            "index": 8,
+            "name": "Reverse",
+            "footswitch": "Repeat",
+            "knobs": [
+                {
+                    "knob": 1,
+                    "name": "Mix",
+                    "scale": "linear",
+                    "unit": "",
+                    "min": 0.0,
+                    "max": 100.0,
+                    "verified": false
+                },
+                {
+                    "knob": 2,
+                    "name": "Delay Mix",
+                    "scale": "linear",
+                    "unit": "",
+                    "min": 0.0,
+                    "max": 100.0,
+                    "verified": false
+                },
+                {
+                    "knob": 3,
+                    "name": "Delay A",
+                    "scale": "linear",
+                    "unit": "ms",
+                    "min": 0.0,
+                    "max": 3000.0,
+                    "verified": false
+                },
+                {
+                    "knob": 4,
+                    "name": "Delay B",
+                    "scale": "linear",
+                    "unit": "ms",
+                    "min": 0.0,
+                    "max": 3000.0,
+                    "verified": false
+                },
+                {
+                    "knob": 5,
+                    "name": "Fdbk A",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 6,
+                    "name": "Fdbk B",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 7,
+                    "name": "Xfade",
+                    "scale": "linear",
+                    "unit": "ms",
+                    "min": 2.0,
+                    "max": 200.0,
+                    "verified": false
+                },
+                {
+                    "knob": 8,
+                    "name": "Depth Mod",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 9,
+                    "name": "Speed",
+                    "scale": "linear",
+                    "unit": "Hz",
+                    "min": 0.0,
+                    "max": 5.0,
+                    "verified": false
+                },
+                {
+                    "knob": 10,
+                    "name": "Filter",
+                    "scale": "linear",
+                    "unit": "",
+                    "min": -100.0,
+                    "max": 100.0,
+                    "verified": false
+                }
+            ]
+        },
+        {
+            "module": 1,
+            "module_name": "TimeFactor",
+            "index": 9,
+            "name": "Looper",
+            "footswitch": "Repeat",
+            "knobs": [
+                {
+                    "knob": 1,
+                    "name": "Mix",
+                    "scale": "linear",
+                    "unit": "",
+                    "min": 0.0,
+                    "max": 100.0,
+                    "verified": false
+                },
+                {
+                    "knob": 2,
+                    "name": "Max Length",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 3,
+                    "name": "Ply-Start",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 4,
+                    "name": "Ply-Length",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 5,
+                    "name": "Decay",
+                    "scale": "linear",
+                    "unit": "",
+                    "min": 0.0,
+                    "max": 100.0,
+                    "verified": false
+                },
+                {
+                    "knob": 6,
+                    "name": "Dubmode",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 7,
+                    "name": "Playmode",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 8,
+                    "name": "Resolution",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 9,
+                    "name": "Rec-Speed",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 10,
+                    "name": "Filter",
+                    "scale": "linear",
+                    "unit": "",
+                    "min": 0.0,
+                    "max": 100.0,
+                    "verified": false
+                }
+            ]
+        },
+        {
+            "module": 2,
+            "module_name": "ModFactor",
+            "index": 0,
+            "name": "Chorus",
+            "footswitch": "Slow/Fast",
+            "knobs": [
+                {
+                    "knob": 1,
+                    "name": "Intensity",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 2,
+                    "name": "Type",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "options": ["Liquid", "Organic", "Shimmer", "Classic"],
+                    "verified": false
+                },
+                {
+                    "knob": 3,
+                    "name": "Depth",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 4,
+                    "name": "Speed",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 5,
+                    "name": "Shape",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "options": [
+                        "Sine",
+                        "Triangle",
+                        "Peak",
+                        "Random",
+                        "Square",
+                        "Ramp",
+                        "SmpHld",
+                        "Envelope",
+                        "ADSR"
+                    ],
+                    "verified": false
+                },
+                {
+                    "knob": 6,
+                    "name": "Filter",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 7,
+                    "name": "Depth Mod",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 8,
+                    "name": "Speed Mod",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 9,
+                    "name": "Mod Rate",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 10,
+                    "name": "Mod Source",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "options": [
+                        "Sine",
+                        "Triangle",
+                        "Peak",
+                        "Random",
+                        "Square",
+                        "Ramp",
+                        "SmpHld",
+                        "Envelope",
+                        "ADSR",
+                        "ExpPdl"
+                    ],
+                    "verified": false
+                }
+            ]
+        },
+        {
+            "module": 2,
+            "module_name": "ModFactor",
+            "index": 1,
+            "name": "Phaser",
+            "footswitch": "Slow/Fast",
+            "knobs": [
+                {
+                    "knob": 1,
+                    "name": "Intensity",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 2,
+                    "name": "Type",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "options": [
+                        "Positive",
+                        "Negative",
+                        "Feedback",
+                        "BiPhase",
+                        "PhaseX0"
+                    ],
+                    "verified": false
+                },
+                {
+                    "knob": 3,
+                    "name": "Depth",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 4,
+                    "name": "Speed",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 5,
+                    "name": "Shape",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "options": [
+                        "Sine",
+                        "Triangle",
+                        "Peak",
+                        "Random",
+                        "Square",
+                        "Ramp",
+                        "SmpHld",
+                        "Envelope",
+                        "ADSR"
+                    ],
+                    "verified": false
+                },
+                {
+                    "knob": 6,
+                    "name": "Stages",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 7,
+                    "name": "Depth Mod",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 8,
+                    "name": "Speed Mod",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 9,
+                    "name": "Mod Rate",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 10,
+                    "name": "Mod Source",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "options": [
+                        "Sine",
+                        "Triangle",
+                        "Peak",
+                        "Random",
+                        "Square",
+                        "Ramp",
+                        "SmpHld",
+                        "Envelope",
+                        "ADSR",
+                        "ExpPdl"
+                    ],
+                    "verified": false
+                }
+            ]
+        },
+        {
+            "module": 2,
+            "module_name": "ModFactor",
+            "index": 2,
+            "name": "Q-Wah",
+            "footswitch": "Slow/Fast",
+            "knobs": [
+                {
+                    "knob": 1,
+                    "name": "Q-Intensity",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 2,
+                    "name": "Type",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "options": ["Q-Wah", "Vox Wah", "Bass Wah", "Bass Vox"],
+                    "verified": false
+                },
+                {
+                    "knob": 3,
+                    "name": "Vowel",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 4,
+                    "name": "Speed",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 5,
+                    "name": "Shape",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "options": [
+                        "Sine",
+                        "Triangle",
+                        "Peak",
+                        "Random",
+                        "Square",
+                        "Ramp",
+                        "SmpHld",
+                        "Envelope",
+                        "ADSR"
+                    ],
+                    "verified": false
+                },
+                {
+                    "knob": 6,
+                    "name": "Bottom",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 7,
+                    "name": "Depth Mod",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 8,
+                    "name": "Speed Mod",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 9,
+                    "name": "Mod Rate",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 10,
+                    "name": "Mod Source",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "options": [
+                        "Sine",
+                        "Triangle",
+                        "Peak",
+                        "Random",
+                        "Square",
+                        "Ramp",
+                        "SmpHld",
+                        "Envelope",
+                        "ADSR",
+                        "ExpPdl"
+                    ],
+                    "verified": false
+                }
+            ]
+        },
+        {
+            "module": 2,
+            "module_name": "ModFactor",
+            "index": 3,
+            "name": "Flanger",
+            "footswitch": "Slow/Fast",
+            "knobs": [
+                {
+                    "knob": 1,
+                    "name": "Intensity",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 2,
+                    "name": "Type",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "options": ["Positive", "Negative", "Jet", "Thru-0"],
+                    "verified": false
+                },
+                {
+                    "knob": 3,
+                    "name": "Depth",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 4,
+                    "name": "Speed",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 5,
+                    "name": "Shape",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "options": [
+                        "Sine",
+                        "Triangle",
+                        "Peak",
+                        "Random",
+                        "Square",
+                        "Ramp",
+                        "SmpHld",
+                        "Envelope",
+                        "ADSR"
+                    ],
+                    "verified": false
+                },
+                {
+                    "knob": 6,
+                    "name": "Modfy Dly O/P",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 7,
+                    "name": "Depth Mod",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 8,
+                    "name": "Speed Mod",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 9,
+                    "name": "Mod Rate",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 10,
+                    "name": "Mod Source",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "options": [
+                        "Sine",
+                        "Triangle",
+                        "Peak",
+                        "Random",
+                        "Square",
+                        "Ramp",
+                        "SmpHld",
+                        "Envelope",
+                        "ADSR",
+                        "ExpPdl"
+                    ],
+                    "verified": false
+                }
+            ]
+        },
+        {
+            "module": 2,
+            "module_name": "ModFactor",
+            "index": 4,
+            "name": "ModFilter",
+            "footswitch": "Slow/Fast",
+            "knobs": [
+                {
+                    "knob": 1,
+                    "name": "Intensity",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 2,
+                    "name": "Type",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "options": ["Low Pass", "Band Pass", "High Pass"],
+                    "verified": false
+                },
+                {
+                    "knob": 3,
+                    "name": "Depth",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 4,
+                    "name": "Sensitivity",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 5,
+                    "name": "Shape",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "options": [
+                        "Sine",
+                        "Triangle",
+                        "Peak",
+                        "Random",
+                        "Square",
+                        "Ramp",
+                        "SmpHld",
+                        "Envelope",
+                        "ADSR"
+                    ],
+                    "verified": false
+                },
+                {
+                    "knob": 6,
+                    "name": "Width",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 7,
+                    "name": "Depth Mod",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 8,
+                    "name": "Speed Mod",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 9,
+                    "name": "Mod Rate",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 10,
+                    "name": "Mod Source",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "options": [
+                        "Sine",
+                        "Triangle",
+                        "Peak",
+                        "Random",
+                        "Square",
+                        "Ramp",
+                        "SmpHld",
+                        "Envelope",
+                        "ADSR",
+                        "ExpPdl"
+                    ],
+                    "verified": false
+                }
+            ]
+        },
+        {
+            "module": 2,
+            "module_name": "ModFactor",
+            "index": 5,
+            "name": "Rotary",
+            "footswitch": "Slow/Fast",
+            "knobs": [
+                {
+                    "knob": 1,
+                    "name": "Mix",
+                    "scale": "linear",
+                    "unit": "",
+                    "min": 0.0,
+                    "max": 100.0,
+                    "verified": false
+                },
+                {
+                    "knob": 2,
+                    "name": "Type",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "options": ["Standard", "Giant"],
+                    "verified": false
+                },
+                {
+                    "knob": 3,
+                    "name": "Rotor Spd",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 4,
+                    "name": "Horn Spd",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 5,
+                    "name": "Rot/Hrn Mix",
+                    "scale": "linear",
+                    "unit": "",
+                    "min": 0.0,
+                    "max": 100.0,
+                    "verified": false
+                },
+                {
+                    "knob": 6,
+                    "name": "Tone",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 7,
+                    "name": "Depth Mod",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 8,
+                    "name": "Speed Mod",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 9,
+                    "name": "Mod Rate",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 10,
+                    "name": "Mod Source",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "options": [
+                        "Sine",
+                        "Triangle",
+                        "Peak",
+                        "Random",
+                        "Square",
+                        "Ramp",
+                        "SmpHld",
+                        "Envelope",
+                        "ADSR",
+                        "ExpPdl"
+                    ],
+                    "verified": false
+                }
+            ]
+        },
+        {
+            "module": 2,
+            "module_name": "ModFactor",
+            "index": 6,
+            "name": "TremoloPan",
+            "footswitch": "Slow/Fast",
+            "knobs": [
+                {
+                    "knob": 1,
+                    "name": "Edge",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 2,
+                    "name": "Type",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "options": ["Bias", "Opto"],
+                    "verified": false
+                },
+                {
+                    "knob": 3,
+                    "name": "Depth",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 4,
+                    "name": "Speed",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 5,
+                    "name": "Shape",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "options": [
+                        "Sine",
+                        "Triangle",
+                        "Peak",
+                        "Random",
+                        "Square",
+                        "Ramp",
+                        "SmpHld",
+                        "Envelope",
+                        "ADSR"
+                    ],
+                    "verified": false
+                },
+                {
+                    "knob": 6,
+                    "name": "Width",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 7,
+                    "name": "Depth Mod",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 8,
+                    "name": "Speed Mod",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 9,
+                    "name": "Mod Rate",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 10,
+                    "name": "Mod Source",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "options": [
+                        "Sine",
+                        "Triangle",
+                        "Peak",
+                        "Random",
+                        "Square",
+                        "Ramp",
+                        "SmpHld",
+                        "Envelope",
+                        "ADSR",
+                        "ExpPdl"
+                    ],
+                    "verified": false
+                }
+            ]
+        },
+        {
+            "module": 2,
+            "module_name": "ModFactor",
+            "index": 7,
+            "name": "Vibrato",
+            "footswitch": "Slow/Fast",
+            "knobs": [
+                {
+                    "knob": 1,
+                    "name": "Intensity",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 2,
+                    "name": "Type",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "options": ["Modern", "Vintage", "Retro"],
+                    "verified": false
+                },
+                {
+                    "knob": 3,
+                    "name": "Depth",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 4,
+                    "name": "Speed",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 5,
+                    "name": "Shape",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "options": [
+                        "Sine",
+                        "Triangle",
+                        "Peak",
+                        "Random",
+                        "Square",
+                        "Ramp",
+                        "SmpHld",
+                        "Envelope",
+                        "ADSR"
+                    ],
+                    "verified": false
+                },
+                {
+                    "knob": 6,
+                    "name": "Width",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 7,
+                    "name": "Depth Mod",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 8,
+                    "name": "Speed Mod",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 9,
+                    "name": "Mod Sens",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 10,
+                    "name": "Mod Source",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "options": [
+                        "Sine",
+                        "Triangle",
+                        "Peak",
+                        "Random",
+                        "Square",
+                        "Ramp",
+                        "SmpHld",
+                        "Envelope",
+                        "ADSR",
+                        "ExpPdl"
+                    ],
+                    "verified": false
+                }
+            ]
+        },
+        {
+            "module": 2,
+            "module_name": "ModFactor",
+            "index": 8,
+            "name": "Undulator",
+            "footswitch": "Slow/Fast",
+            "knobs": [
+                {
+                    "knob": 1,
+                    "name": "Intensity",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 2,
+                    "name": "Type",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "options": ["Pitch", "Feedback"],
+                    "verified": false
+                },
+                {
+                    "knob": 3,
+                    "name": "Depth",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 4,
+                    "name": "Speed",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 5,
+                    "name": "Shape",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "options": [
+                        "Sine",
+                        "Triangle",
+                        "Peak",
+                        "Random",
+                        "Square",
+                        "Ramp",
+                        "SmpHld",
+                        "Envelope",
+                        "ADSR"
+                    ],
+                    "verified": false
+                },
+                {
+                    "knob": 6,
+                    "name": "Feedback",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 7,
+                    "name": "Depth Mod",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 8,
+                    "name": "Speed Mod",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 9,
+                    "name": "Mod Rate",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 10,
+                    "name": "Mod Source",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "options": [
+                        "Sine",
+                        "Triangle",
+                        "Peak",
+                        "Random",
+                        "Square",
+                        "Ramp",
+                        "SmpHld",
+                        "Envelope",
+                        "ADSR",
+                        "ExpPdl"
+                    ],
+                    "verified": false
+                }
+            ]
+        },
+        {
+            "module": 2,
+            "module_name": "ModFactor",
+            "index": 9,
+            "name": "RingMod",
+            "footswitch": "Slow/Fast",
+            "knobs": [
+                {
+                    "knob": 1,
+                    "name": "Intensity",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 2,
+                    "name": "Type",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "options": ["Ring", "String"],
+                    "verified": false
+                },
+                {
+                    "knob": 3,
+                    "name": "Un-Used",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 4,
+                    "name": "Speed",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 5,
+                    "name": "Shape",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "options": [
+                        "Sine",
+                        "Triangle",
+                        "Peak",
+                        "Random",
+                        "Square",
+                        "Ramp",
+                        "SmpHld",
+                        "Envelope",
+                        "ADSR"
+                    ],
+                    "verified": false
+                },
+                {
+                    "knob": 6,
+                    "name": "Tone",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 7,
+                    "name": "Depth Mod",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 8,
+                    "name": "Speed Mod",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 9,
+                    "name": "Mod Rate",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 10,
+                    "name": "Mod Source",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "options": [
+                        "Sine",
+                        "Triangle",
+                        "Peak",
+                        "Random",
+                        "Square",
+                        "Ramp",
+                        "SmpHld",
+                        "Envelope",
+                        "ADSR",
+                        "ExpPdl"
+                    ],
+                    "verified": false
+                }
+            ]
+        },
+        {
+            "module": 3,
+            "module_name": "PitchFactor",
+            "index": 0,
+            "name": "Diatonic",
+            "footswitch": "Flex",
+            "knobs": [
+                {
+                    "knob": 1,
+                    "name": "Mix",
+                    "scale": "linear",
+                    "unit": "",
+                    "min": 0.0,
+                    "max": 100.0,
+                    "verified": false
+                },
+                {
+                    "knob": 2,
+                    "name": "Pitch Mix",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 3,
+                    "name": "Pitch A",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 4,
+                    "name": "Pitch B",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 5,
+                    "name": "Delay A",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 6,
+                    "name": "Delay B",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 7,
+                    "name": "Key",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 8,
+                    "name": "Scale",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 9,
+                    "name": "Feedback A",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 10,
+                    "name": "Feedback B",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                }
+            ]
+        },
+        {
+            "module": 3,
+            "module_name": "PitchFactor",
+            "index": 1,
+            "name": "Quadravox",
+            "footswitch": "Flex",
+            "knobs": [
+                {
+                    "knob": 1,
+                    "name": "Mix",
+                    "scale": "linear",
+                    "unit": "",
+                    "min": 0.0,
+                    "max": 100.0,
+                    "verified": false
+                },
+                {
+                    "knob": 2,
+                    "name": "Pitch Mix",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 3,
+                    "name": "Pitch A",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 4,
+                    "name": "Pitch B",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 5,
+                    "name": "Delay D",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 6,
+                    "name": "Delay Grp",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 7,
+                    "name": "Key",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 8,
+                    "name": "Mode",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 9,
+                    "name": "Pitch C",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 10,
+                    "name": "Pitch D",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                }
+            ]
+        },
+        {
+            "module": 3,
+            "module_name": "PitchFactor",
+            "index": 2,
+            "name": "HarModulator",
+            "footswitch": "Flex",
+            "knobs": [
+                {
+                    "knob": 1,
+                    "name": "Mix",
+                    "scale": "linear",
+                    "unit": "",
+                    "min": 0.0,
+                    "max": 100.0,
+                    "verified": false
+                },
+                {
+                    "knob": 2,
+                    "name": "Pitch Mix",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 3,
+                    "name": "Pitch A",
+                    "scale": "linear",
+                    "unit": "cents",
+                    "min": -3600.0,
+                    "max": 3600.0,
+                    "verified": false
+                },
+                {
+                    "knob": 4,
+                    "name": "Pitch B",
+                    "scale": "linear",
+                    "unit": "cents",
+                    "min": -3600.0,
+                    "max": 3600.0,
+                    "verified": false
+                },
+                {
+                    "knob": 5,
+                    "name": "Delay A",
+                    "scale": "linear",
+                    "unit": "ms",
+                    "min": 0.0,
+                    "max": 3000.0,
+                    "verified": false
+                },
+                {
+                    "knob": 6,
+                    "name": "Delay B",
+                    "scale": "linear",
+                    "unit": "ms",
+                    "min": 0.0,
+                    "max": 3000.0,
+                    "verified": false
+                },
+                {
+                    "knob": 7,
+                    "name": "Mod Depth",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 8,
+                    "name": "Mod Sens",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 9,
+                    "name": "Shape",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "options": [
+                        "Sine",
+                        "Triangle",
+                        "Peak",
+                        "Random",
+                        "Square",
+                        "Ramp",
+                        "SmpHld",
+                        "Envelope",
+                        "ADSR"
+                    ],
+                    "verified": false
+                },
+                {
+                    "knob": 10,
+                    "name": "Feedback",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                }
+            ]
+        },
+        {
+            "module": 3,
+            "module_name": "PitchFactor",
+            "index": 3,
+            "name": "MicroPitch",
+            "footswitch": "Flex",
+            "knobs": [
+                {
+                    "knob": 1,
+                    "name": "Mix",
+                    "scale": "linear",
+                    "unit": "",
+                    "min": 0.0,
+                    "max": 100.0,
+                    "verified": false
+                },
+                {
+                    "knob": 2,
+                    "name": "Pitch Mix",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 3,
+                    "name": "Pitch A",
+                    "scale": "linear",
+                    "unit": "cents",
+                    "min": 0.0,
+                    "max": 50.0,
+                    "verified": false
+                },
+                {
+                    "knob": 4,
+                    "name": "Pitch B",
+                    "scale": "linear",
+                    "unit": "cents",
+                    "min": -50.0,
+                    "max": 0.0,
+                    "verified": false
+                },
+                {
+                    "knob": 5,
+                    "name": "Delay A",
+                    "scale": "linear",
+                    "unit": "ms",
+                    "min": 0.0,
+                    "max": 3000.0,
+                    "verified": false
+                },
+                {
+                    "knob": 6,
+                    "name": "Delay B",
+                    "scale": "linear",
+                    "unit": "ms",
+                    "min": 0.0,
+                    "max": 3000.0,
+                    "verified": false
+                },
+                {
+                    "knob": 7,
+                    "name": "Mod Depth",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 8,
+                    "name": "Mod Rate",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 9,
+                    "name": "Feedback",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 10,
+                    "name": "Tone",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                }
+            ]
+        },
+        {
+            "module": 3,
+            "module_name": "PitchFactor",
+            "index": 4,
+            "name": "H910 949",
+            "footswitch": "Flex",
+            "knobs": [
+                {
+                    "knob": 1,
+                    "name": "Mix",
+                    "scale": "linear",
+                    "unit": "",
+                    "min": 0.0,
+                    "max": 100.0,
+                    "verified": false
+                },
+                {
+                    "knob": 2,
+                    "name": "Pitch Mix",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 3,
+                    "name": "Pitch A",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 4,
+                    "name": "Pitch B",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 5,
+                    "name": "Delay A",
+                    "scale": "linear",
+                    "unit": "ms",
+                    "min": 0.0,
+                    "max": 3000.0,
+                    "verified": false
+                },
+                {
+                    "knob": 6,
+                    "name": "Delay B",
+                    "scale": "linear",
+                    "unit": "ms",
+                    "min": 0.0,
+                    "max": 3000.0,
+                    "verified": false
+                },
+                {
+                    "knob": 7,
+                    "name": "Type",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "options": ["H910", "H949-1", "H949-2", "Modern"],
+                    "verified": false
+                },
+                {
+                    "knob": 8,
+                    "name": "Pitch Cntrl",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "options": ["Normal", "Micro", "Chromatic"],
+                    "verified": false
+                },
+                {
+                    "knob": 9,
+                    "name": "Feedback A",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 10,
+                    "name": "Feedback B",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                }
+            ]
+        },
+        {
+            "module": 3,
+            "module_name": "PitchFactor",
+            "index": 5,
+            "name": "PitchFlex",
+            "footswitch": "Flex",
+            "knobs": [
+                {
+                    "knob": 1,
+                    "name": "Mix",
+                    "scale": "linear",
+                    "unit": "",
+                    "min": 0.0,
+                    "max": 100.0,
+                    "verified": false
+                },
+                {
+                    "knob": 2,
+                    "name": "Pitch Mix",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 3,
+                    "name": "Heel A",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 4,
+                    "name": "Heel B",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 5,
+                    "name": "H-T Gliss",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 6,
+                    "name": "T-H Gliss",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 7,
+                    "name": "LP Filter",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 8,
+                    "name": "Shape",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 9,
+                    "name": "Toe A",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 10,
+                    "name": "Toe B",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                }
+            ]
+        },
+        {
+            "module": 3,
+            "module_name": "PitchFactor",
+            "index": 6,
+            "name": "Octaver",
+            "footswitch": "Flex",
+            "knobs": [
+                {
+                    "knob": 1,
+                    "name": "Mix",
+                    "scale": "linear",
+                    "unit": "",
+                    "min": 0.0,
+                    "max": 100.0,
+                    "verified": false
+                },
+                {
+                    "knob": 2,
+                    "name": "Pitch Mix",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 3,
+                    "name": "Filter A",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 4,
+                    "name": "Filter B",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 5,
+                    "name": "Resnce A",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 6,
+                    "name": "Resnce B",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 7,
+                    "name": "Envelope",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 8,
+                    "name": "Sensitivity",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 9,
+                    "name": "Fuzz",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 10,
+                    "name": "Oct-Fuzz Mix",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                }
+            ]
+        },
+        {
+            "module": 3,
+            "module_name": "PitchFactor",
+            "index": 7,
+            "name": "Crystals",
+            "footswitch": "Flex",
+            "knobs": [
+                {
+                    "knob": 1,
+                    "name": "Mix",
+                    "scale": "linear",
+                    "unit": "",
+                    "min": 0.0,
+                    "max": 100.0,
+                    "verified": false
+                },
+                {
+                    "knob": 2,
+                    "name": "Pitch Mix",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 3,
+                    "name": "Pitch A",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 4,
+                    "name": "Pitch B",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 5,
+                    "name": "Rev Delay A",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 6,
+                    "name": "Rev Delay B",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 7,
+                    "name": "Verb Mix",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 8,
+                    "name": "Verb Decay",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 9,
+                    "name": "Feedback A",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 10,
+                    "name": "Feedback B",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                }
+            ]
+        },
+        {
+            "module": 3,
+            "module_name": "PitchFactor",
+            "index": 8,
+            "name": "HarPeggiator",
+            "footswitch": "Flex",
+            "knobs": [
+                {
+                    "knob": 1,
+                    "name": "Mix",
+                    "scale": "linear",
+                    "unit": "",
+                    "min": 0.0,
+                    "max": 100.0,
+                    "verified": false
+                },
+                {
+                    "knob": 2,
+                    "name": "Arp Mix",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 3,
+                    "name": "Sequence A",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 4,
+                    "name": "Sequence B",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 5,
+                    "name": "Rhythm A",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 6,
+                    "name": "Rhythm B",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 7,
+                    "name": "Dynamics",
+                    "scale": "linear",
+                    "unit": "",
+                    "min": -10.0,
+                    "max": 10.0,
+                    "verified": false
+                },
+                {
+                    "knob": 8,
+                    "name": "Length",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 9,
+                    "name": "Effects A",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 10,
+                    "name": "Effects B",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                }
+            ]
+        },
+        {
+            "module": 3,
+            "module_name": "PitchFactor",
+            "index": 9,
+            "name": "Synthonizer",
+            "footswitch": "Flex",
+            "knobs": [
+                {
+                    "knob": 1,
+                    "name": "Mix",
+                    "scale": "linear",
+                    "unit": "",
+                    "min": 0.0,
+                    "max": 100.0,
+                    "verified": false
+                },
+                {
+                    "knob": 2,
+                    "name": "Vox Mix",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 3,
+                    "name": "Wave Mix A",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 4,
+                    "name": "Octave B",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 5,
+                    "name": "Attack A",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 6,
+                    "name": "Attack B",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 7,
+                    "name": "Verb Level",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 8,
+                    "name": "Verb Decay",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 9,
+                    "name": "Shape A",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "options": [
+                        "Sine",
+                        "Triangle",
+                        "Sawtooth",
+                        "Organ1",
+                        "Organ2"
+                    ],
+                    "verified": false
+                },
+                {
+                    "knob": 10,
+                    "name": "Sweep B",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                }
+            ]
+        },
+        {
+            "module": 4,
+            "module_name": "Space",
+            "index": 0,
+            "name": "Hall",
+            "footswitch": "HotSwitch",
+            "knobs": [
+                {
+                    "knob": 1,
+                    "name": "Mix",
+                    "scale": "linear",
+                    "unit": "",
+                    "min": 0.0,
+                    "max": 100.0,
+                    "verified": false
+                },
+                {
+                    "knob": 2,
+                    "name": "Decay",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 3,
+                    "name": "Size",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 4,
+                    "name": "Pre Delay",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 5,
+                    "name": "Low EQ",
+                    "scale": "linear",
+                    "unit": "",
+                    "min": -100.0,
+                    "max": 100.0,
+                    "verified": false
+                },
+                {
+                    "knob": 6,
+                    "name": "High EQ",
+                    "scale": "linear",
+                    "unit": "",
+                    "min": -100.0,
+                    "max": 100.0,
+                    "verified": false
+                },
+                {
+                    "knob": 7,
+                    "name": "Low Decay",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 8,
+                    "name": "High Decay",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 9,
+                    "name": "Mod-Level",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 10,
+                    "name": "Mid EQ",
+                    "scale": "linear",
+                    "unit": "",
+                    "min": -100.0,
+                    "max": 100.0,
+                    "verified": false
+                }
+            ]
+        },
+        {
+            "module": 4,
+            "module_name": "Space",
+            "index": 1,
+            "name": "Room",
+            "footswitch": "HotSwitch",
+            "knobs": [
+                {
+                    "knob": 1,
+                    "name": "Mix",
+                    "scale": "linear",
+                    "unit": "",
+                    "min": 0.0,
+                    "max": 100.0,
+                    "verified": false
+                },
+                {
+                    "knob": 2,
+                    "name": "Decay",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 3,
+                    "name": "Size",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 4,
+                    "name": "Pre Delay",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 5,
+                    "name": "Low EQ",
+                    "scale": "linear",
+                    "unit": "",
+                    "min": -100.0,
+                    "max": 100.0,
+                    "verified": false
+                },
+                {
+                    "knob": 6,
+                    "name": "High EQ",
+                    "scale": "linear",
+                    "unit": "",
+                    "min": -100.0,
+                    "max": 100.0,
+                    "verified": false
+                },
+                {
+                    "knob": 7,
+                    "name": "Reflection",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 8,
+                    "name": "Diffusion",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 9,
+                    "name": "Mod-Level",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 10,
+                    "name": "High Freq",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                }
+            ]
+        },
+        {
+            "module": 4,
+            "module_name": "Space",
+            "index": 2,
+            "name": "Plate",
+            "footswitch": "HotSwitch",
+            "knobs": [
+                {
+                    "knob": 1,
+                    "name": "Mix",
+                    "scale": "linear",
+                    "unit": "",
+                    "min": 0.0,
+                    "max": 100.0,
+                    "verified": false
+                },
+                {
+                    "knob": 2,
+                    "name": "Decay",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 3,
+                    "name": "Size",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 4,
+                    "name": "Pre Delay",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 5,
+                    "name": "Low-damp",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 6,
+                    "name": "High-damp",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 7,
+                    "name": "Distance",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 8,
+                    "name": "Diffusion",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 9,
+                    "name": "Mod Level",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 10,
+                    "name": "Tone",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                }
+            ]
+        },
+        {
+            "module": 4,
+            "module_name": "Space",
+            "index": 3,
+            "name": "Spring",
+            "footswitch": "HotSwitch",
+            "knobs": [
+                {
+                    "knob": 1,
+                    "name": "Mix",
+                    "scale": "linear",
+                    "unit": "",
+                    "min": 0.0,
+                    "max": 100.0,
+                    "verified": false
+                },
+                {
+                    "knob": 2,
+                    "name": "Decay",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 3,
+                    "name": "Tension",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 4,
+                    "name": "Num Springs",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "options": ["1", "2", "3"],
+                    "verified": false
+                },
+                {
+                    "knob": 5,
+                    "name": "Low-damp",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 6,
+                    "name": "High-damp",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 7,
+                    "name": "Reflection",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 8,
+                    "name": "Trem Inten",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 9,
+                    "name": "Trem Speed",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 10,
+                    "name": "Resonance",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                }
+            ]
+        },
+        {
+            "module": 4,
+            "module_name": "Space",
+            "index": 4,
+            "name": "DualVerb",
+            "footswitch": "HotSwitch",
+            "knobs": [
+                {
+                    "knob": 1,
+                    "name": "Mix",
+                    "scale": "linear",
+                    "unit": "",
+                    "min": 0.0,
+                    "max": 100.0,
+                    "verified": false
+                },
+                {
+                    "knob": 2,
+                    "name": "A-Decay",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 3,
+                    "name": "Size",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 4,
+                    "name": "A Predelay",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 5,
+                    "name": "A Tone",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 6,
+                    "name": "B Tone",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 7,
+                    "name": "B Decay",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 8,
+                    "name": "B Predelay",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 9,
+                    "name": "ABMix",
+                    "scale": "linear",
+                    "unit": "",
+                    "min": 0.0,
+                    "max": 100.0,
+                    "verified": false
+                },
+                {
+                    "knob": 10,
+                    "name": "Resonance",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                }
+            ]
+        },
+        {
+            "module": 4,
+            "module_name": "Space",
+            "index": 5,
+            "name": "Reverse Reverb",
+            "footswitch": "HotSwitch",
+            "knobs": [
+                {
+                    "knob": 1,
+                    "name": "Mix",
+                    "scale": "linear",
+                    "unit": "",
+                    "min": 0.0,
+                    "max": 100.0,
+                    "verified": false
+                },
+                {
+                    "knob": 2,
+                    "name": "Decay",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 3,
+                    "name": "Size",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 4,
+                    "name": "Feedback",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 5,
+                    "name": "Low EQ",
+                    "scale": "linear",
+                    "unit": "",
+                    "min": -100.0,
+                    "max": 100.0,
+                    "verified": false
+                },
+                {
+                    "knob": 6,
+                    "name": "High EQ",
+                    "scale": "linear",
+                    "unit": "",
+                    "min": -100.0,
+                    "max": 100.0,
+                    "verified": false
+                },
+                {
+                    "knob": 7,
+                    "name": "Late Dry",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 8,
+                    "name": "Diffusion",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 9,
+                    "name": "Mod Level",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 10,
+                    "name": "Contour",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                }
+            ]
+        },
+        {
+            "module": 4,
+            "module_name": "Space",
+            "index": 6,
+            "name": "ModEchoVerb",
+            "footswitch": "HotSwitch",
+            "knobs": [
+                {
+                    "knob": 1,
+                    "name": "Mix",
+                    "scale": "linear",
+                    "unit": "",
+                    "min": 0.0,
+                    "max": 100.0,
+                    "verified": false
+                },
+                {
+                    "knob": 2,
+                    "name": "Decay",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 3,
+                    "name": "Size",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 4,
+                    "name": "Echo",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 5,
+                    "name": "Low EQ",
+                    "scale": "linear",
+                    "unit": "",
+                    "min": -100.0,
+                    "max": 100.0,
+                    "verified": false
+                },
+                {
+                    "knob": 6,
+                    "name": "High EQ",
+                    "scale": "linear",
+                    "unit": "",
+                    "min": -100.0,
+                    "max": 100.0,
+                    "verified": false
+                },
+                {
+                    "knob": 7,
+                    "name": "Echo Fdbk",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 8,
+                    "name": "Modrate",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 9,
+                    "name": "Chorus Mix",
+                    "scale": "linear",
+                    "unit": "",
+                    "min": 0.0,
+                    "max": 100.0,
+                    "verified": false
+                },
+                {
+                    "knob": 10,
+                    "name": "Echotone",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                }
+            ]
+        },
+        {
+            "module": 4,
+            "module_name": "Space",
+            "index": 7,
+            "name": "Blackhole",
+            "footswitch": "HotSwitch",
+            "knobs": [
+                {
+                    "knob": 1,
+                    "name": "Mix",
+                    "scale": "linear",
+                    "unit": "",
+                    "min": 0.0,
+                    "max": 100.0,
+                    "verified": false
+                },
+                {
+                    "knob": 2,
+                    "name": "Gravity",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 3,
+                    "name": "Size",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 4,
+                    "name": "Pre Delay",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 5,
+                    "name": "Low EQ",
+                    "scale": "linear",
+                    "unit": "",
+                    "min": -100.0,
+                    "max": 100.0,
+                    "verified": false
+                },
+                {
+                    "knob": 6,
+                    "name": "High EQ",
+                    "scale": "linear",
+                    "unit": "",
+                    "min": -100.0,
+                    "max": 100.0,
+                    "verified": false
+                },
+                {
+                    "knob": 7,
+                    "name": "Mod-Depth",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 8,
+                    "name": "Modrate",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 9,
+                    "name": "Feedback",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 10,
+                    "name": "Resonance",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                }
+            ]
+        },
+        {
+            "module": 4,
+            "module_name": "Space",
+            "index": 8,
+            "name": "MangledVerb",
+            "footswitch": "HotSwitch",
+            "knobs": [
+                {
+                    "knob": 1,
+                    "name": "Mix",
+                    "scale": "linear",
+                    "unit": "",
+                    "min": 0.0,
+                    "max": 100.0,
+                    "verified": false
+                },
+                {
+                    "knob": 2,
+                    "name": "Decay",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 3,
+                    "name": "Size",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 4,
+                    "name": "Pre Delay",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 5,
+                    "name": "Low EQ",
+                    "scale": "linear",
+                    "unit": "",
+                    "min": -100.0,
+                    "max": 100.0,
+                    "verified": false
+                },
+                {
+                    "knob": 6,
+                    "name": "High EQ",
+                    "scale": "linear",
+                    "unit": "",
+                    "min": -100.0,
+                    "max": 100.0,
+                    "verified": false
+                },
+                {
+                    "knob": 7,
+                    "name": "Overdrive",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 8,
+                    "name": "Output",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 9,
+                    "name": "Wobble",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 10,
+                    "name": "Mid EQ",
+                    "scale": "linear",
+                    "unit": "",
+                    "min": -100.0,
+                    "max": 100.0,
+                    "verified": false
+                }
+            ]
+        },
+        {
+            "module": 4,
+            "module_name": "Space",
+            "index": 9,
+            "name": "TremoloVerb",
+            "footswitch": "HotSwitch",
+            "knobs": [
+                {
+                    "knob": 1,
+                    "name": "Mix",
+                    "scale": "linear",
+                    "unit": "",
+                    "min": 0.0,
+                    "max": 100.0,
+                    "verified": false
+                },
+                {
+                    "knob": 2,
+                    "name": "Decay",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 3,
+                    "name": "Size",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 4,
+                    "name": "Pre Delay",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 5,
+                    "name": "Low EQ",
+                    "scale": "linear",
+                    "unit": "",
+                    "min": -100.0,
+                    "max": 100.0,
+                    "verified": false
+                },
+                {
+                    "knob": 6,
+                    "name": "High EQ",
+                    "scale": "linear",
+                    "unit": "",
+                    "min": -100.0,
+                    "max": 100.0,
+                    "verified": false
+                },
+                {
+                    "knob": 7,
+                    "name": "Shape",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "options": [
+                        "Sine",
+                        "Triangle",
+                        "Peak",
+                        "Random",
+                        "Square",
+                        "Ramp",
+                        "SmpHld",
+                        "Envelope",
+                        "ADSR"
+                    ],
+                    "verified": false
+                },
+                {
+                    "knob": 8,
+                    "name": "Speed",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 9,
+                    "name": "Mono Depth",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 10,
+                    "name": "High Freq",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                }
+            ]
+        },
+        {
+            "module": 4,
+            "module_name": "Space",
+            "index": 10,
+            "name": "DynaVerb",
+            "footswitch": "HotSwitch",
+            "knobs": [
+                {
+                    "knob": 1,
+                    "name": "Mix",
+                    "scale": "linear",
+                    "unit": "",
+                    "min": 0.0,
+                    "max": 100.0,
+                    "verified": false
+                },
+                {
+                    "knob": 2,
+                    "name": "Decay",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 3,
+                    "name": "Size",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 4,
+                    "name": "Attack",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 5,
+                    "name": "Low EQ",
+                    "scale": "linear",
+                    "unit": "",
+                    "min": -100.0,
+                    "max": 100.0,
+                    "verified": false
+                },
+                {
+                    "knob": 6,
+                    "name": "High EQ",
+                    "scale": "linear",
+                    "unit": "",
+                    "min": -100.0,
+                    "max": 100.0,
+                    "verified": false
+                },
+                {
+                    "knob": 7,
+                    "name": "Omni-Ratio",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 8,
+                    "name": "Release",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 9,
+                    "name": "Threshold",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 10,
+                    "name": "Sidechain",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                }
+            ]
+        },
+        {
+            "module": 4,
+            "module_name": "Space",
+            "index": 11,
+            "name": "Shimmer",
+            "footswitch": "HotSwitch",
+            "knobs": [
+                {
+                    "knob": 1,
+                    "name": "Mix",
+                    "scale": "linear",
+                    "unit": "",
+                    "min": 0.0,
+                    "max": 100.0,
+                    "verified": false
+                },
+                {
+                    "knob": 2,
+                    "name": "Decay",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 3,
+                    "name": "Size",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 4,
+                    "name": "Delay",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 5,
+                    "name": "Low-decay",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 6,
+                    "name": "High-decay",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 7,
+                    "name": "A-Pitch",
+                    "scale": "linear",
+                    "unit": "¢",
+                    "min": 500.0,
+                    "max": 2400.0,
+                    "verified": false
+                },
+                {
+                    "knob": 8,
+                    "name": "B-Pitch",
+                    "scale": "linear",
+                    "unit": "¢",
+                    "min": 500.0,
+                    "max": 2400.0,
+                    "verified": false
+                },
+                {
+                    "knob": 9,
+                    "name": "Pitch-Decay",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 10,
+                    "name": "Mid-Decay",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                }
+            ]
+        },
+        {
+            "module": 5,
+            "module_name": "H9",
+            "index": 0,
+            "name": "UltraTap",
+            "footswitch": "HotSwitch",
+            "knobs": [
+                {
+                    "knob": 1,
+                    "name": "Mix",
+                    "scale": "linear",
+                    "unit": "",
+                    "min": 0.0,
+                    "max": 100.0,
+                    "verified": false
+                },
+                {
+                    "knob": 2,
+                    "name": "Length",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 3,
+                    "name": "Taps",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 4,
+                    "name": "Pre-Delay",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 5,
+                    "name": "Spread",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 6,
+                    "name": "Taper",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 7,
+                    "name": "Tone",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 8,
+                    "name": "Slurm",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 9,
+                    "name": "Chop",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 10,
+                    "name": "Un-Used",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                }
+            ]
+        },
+        {
+            "module": 5,
+            "module_name": "H9",
+            "index": 1,
+            "name": "Resonator",
+            "footswitch": "HotSwitch",
+            "knobs": [
+                {
+                    "knob": 1,
+                    "name": "Mix",
+                    "scale": "linear",
+                    "unit": "",
+                    "min": 0.0,
+                    "max": 100.0,
+                    "verified": false
+                },
+                {
+                    "knob": 2,
+                    "name": "Length",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 3,
+                    "name": "Rhythm",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 4,
+                    "name": "Feedback",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 5,
+                    "name": "Resonance",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 6,
+                    "name": "Reverb",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 7,
+                    "name": "Note 1",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 8,
+                    "name": "Note 2",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 9,
+                    "name": "Note 3",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 10,
+                    "name": "Note 4",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                }
+            ]
+        },
+        {
+            "module": 5,
+            "module_name": "H9",
+            "index": 2,
+            "name": "EQ Compressor",
+            "footswitch": "HotSwitch",
+            "knobs": [
+                {
+                    "knob": 1,
+                    "name": "Gain 1",
+                    "scale": "linear",
+                    "unit": "dB",
+                    "min": -18.0,
+                    "max": 12.0,
+                    "verified": false
+                },
+                {
+                    "knob": 2,
+                    "name": "Frequency 1",
+                    "scale": "linear",
+                    "unit": "Hz",
+                    "min": 30.0,
+                    "max": 1500.0,
+                    "verified": false
+                },
+                {
+                    "knob": 3,
+                    "name": "Width 1",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 4,
+                    "name": "Gain 2",
+                    "scale": "linear",
+                    "unit": "dB",
+                    "min": -18.0,
+                    "max": 12.0,
+                    "verified": false
+                },
+                {
+                    "knob": 5,
+                    "name": "Frequency 2",
+                    "scale": "linear",
+                    "unit": "Hz",
+                    "min": 1000.0,
+                    "max": 9999.0,
+                    "verified": false
+                },
+                {
+                    "knob": 6,
+                    "name": "Width 2",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 7,
+                    "name": "Bass",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 8,
+                    "name": "Treble",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 9,
+                    "name": "Compressor",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 10,
+                    "name": "Trim",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                }
+            ]
+        },
+        {
+            "module": 5,
+            "module_name": "H9",
+            "index": 3,
+            "name": "SpaceTime",
+            "footswitch": "HotSwitch",
+            "knobs": [
+                {
+                    "knob": 1,
+                    "name": "Mix",
+                    "scale": "linear",
+                    "unit": "",
+                    "min": 0.0,
+                    "max": 100.0,
+                    "verified": false
+                },
+                {
+                    "knob": 2,
+                    "name": "Mod Amt",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 3,
+                    "name": "Mod Rate",
+                    "scale": "linear",
+                    "unit": "Hz",
+                    "min": 0.05,
+                    "max": 12.5,
+                    "verified": false
+                },
+                {
+                    "knob": 4,
+                    "name": "Verb Lvl",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 5,
+                    "name": "Decay",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 6,
+                    "name": "Color",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 7,
+                    "name": "Delay Lvl",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 8,
+                    "name": "Delay A",
+                    "scale": "linear",
+                    "unit": "ms",
+                    "min": 0.0,
+                    "max": 2500.0,
+                    "verified": false
+                },
+                {
+                    "knob": 9,
+                    "name": "Delay B",
+                    "scale": "linear",
+                    "unit": "ms",
+                    "min": 0.0,
+                    "max": 2500.0,
+                    "verified": false
+                },
+                {
+                    "knob": 10,
+                    "name": "Feedback",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                }
+            ]
+        },
+        {
+            "module": 5,
+            "module_name": "H9",
+            "index": 4,
+            "name": "Sculpt",
+            "footswitch": "HotSwitch",
+            "knobs": [
+                {
+                    "knob": 1,
+                    "name": "Mix",
+                    "scale": "linear",
+                    "unit": "",
+                    "min": 0.0,
+                    "max": 100.0,
+                    "verified": false
+                },
+                {
+                    "knob": 2,
+                    "name": "Bandmix",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 3,
+                    "name": "XOver",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 4,
+                    "name": "Low-Drive",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 5,
+                    "name": "High-Drive",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 6,
+                    "name": "Compressor",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 7,
+                    "name": "Low Boost",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 8,
+                    "name": "Filter-Pre",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 9,
+                    "name": "Filter-Post",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 10,
+                    "name": "Env-Filter",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                }
+            ]
+        },
+        {
+            "module": 5,
+            "module_name": "H9",
+            "index": 5,
+            "name": "CrushStation",
+            "footswitch": "HotSwitch",
+            "knobs": [
+                {
+                    "knob": 1,
+                    "name": "Mix",
+                    "scale": "linear",
+                    "unit": "",
+                    "min": 0.0,
+                    "max": 100.0,
+                    "verified": false
+                },
+                {
+                    "knob": 2,
+                    "name": "Drive",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 3,
+                    "name": "Sustain",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 4,
+                    "name": "Sag",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 5,
+                    "name": "Octaves",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 6,
+                    "name": "Grit",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 7,
+                    "name": "Bass",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 8,
+                    "name": "Mids",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 9,
+                    "name": "Mids Freq",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 10,
+                    "name": "Treble",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                }
+            ]
+        },
+        {
+            "module": 5,
+            "module_name": "H9",
+            "index": 6,
+            "name": "PitchFuzz",
+            "footswitch": "HotSwitch",
+            "knobs": [
+                {
+                    "knob": 1,
+                    "name": "Fuzz",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 2,
+                    "name": "Fuzz Tone",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 3,
+                    "name": "Pitch Amt",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 4,
+                    "name": "Pitch A",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 5,
+                    "name": "Pitch B",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 6,
+                    "name": "Pitch C",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 7,
+                    "name": "Arp Level",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 8,
+                    "name": "Delay B",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 9,
+                    "name": "Delay C",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 10,
+                    "name": "Feedback",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                }
+            ]
+        },
+        {
+            "module": 5,
+            "module_name": "H9",
+            "index": 7,
+            "name": "HotSawz",
+            "footswitch": "HotSwitch",
+            "knobs": [
+                {
+                    "knob": 1,
+                    "name": "Mix",
+                    "scale": "linear",
+                    "unit": "",
+                    "min": 0.0,
+                    "max": 100.0,
+                    "verified": false
+                },
+                {
+                    "knob": 2,
+                    "name": "Osc Depth",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 3,
+                    "name": "Cutoff",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 4,
+                    "name": "Resonance",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 5,
+                    "name": "LFO/Speed",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 6,
+                    "name": "LFO Amount",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 7,
+                    "name": "Attack",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 8,
+                    "name": "Decay",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 9,
+                    "name": "Gate",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 10,
+                    "name": "Envelope",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                }
+            ]
+        },
+        {
+            "module": 5,
+            "module_name": "H9",
+            "index": 8,
+            "name": "Harmadillo",
+            "footswitch": "HotSwitch",
+            "knobs": [
+                {
+                    "knob": 1,
+                    "name": "Depth",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 2,
+                    "name": "Rate",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 3,
+                    "name": "Shape",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "options": [
+                        "Sine",
+                        "Triangle",
+                        "Peak",
+                        "Random",
+                        "Square",
+                        "Ramp",
+                        "SmpHld",
+                        "Envelope",
+                        "ADSR"
+                    ],
+                    "verified": false
+                },
+                {
+                    "knob": 4,
+                    "name": "X-Over",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 5,
+                    "name": "X-Overlap",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 6,
+                    "name": "Drive",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 7,
+                    "name": "Env Depth",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 8,
+                    "name": "Env Rate",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 9,
+                    "name": "Env X-Over",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 10,
+                    "name": "Tone",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                }
+            ]
+        },
+        {
+            "module": 5,
+            "module_name": "H9",
+            "index": 9,
+            "name": "Tricerachorus",
+            "footswitch": "HotSwitch",
+            "knobs": [
+                {
+                    "knob": 1,
+                    "name": "Ch/Vib Mix",
+                    "scale": "linear",
+                    "unit": "",
+                    "min": 0.0,
+                    "max": 100.0,
+                    "verified": false
+                },
+                {
+                    "knob": 2,
+                    "name": "Rate",
+                    "scale": "linear",
+                    "unit": "Hz",
+                    "min": 0.1,
+                    "max": 20.0,
+                    "verified": false
+                },
+                {
+                    "knob": 3,
+                    "name": "Depth L",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 4,
+                    "name": "Depth C",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 5,
+                    "name": "Depth R",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 6,
+                    "name": "Delay",
+                    "scale": "linear",
+                    "unit": "ms",
+                    "min": 0.0,
+                    "max": 200.0,
+                    "verified": false
+                },
+                {
+                    "knob": 7,
+                    "name": "Detune Mix",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 8,
+                    "name": "Detune",
+                    "scale": "linear",
+                    "unit": "¢",
+                    "min": -40.0,
+                    "max": 40.0,
+                    "verified": false
+                },
+                {
+                    "knob": 9,
+                    "name": "Env Mix/Rate",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                },
+                {
+                    "knob": 10,
+                    "name": "Tone",
+                    "scale": "unknown",
+                    "unit": "",
+                    "min": null,
+                    "max": null,
+                    "verified": false
+                }
+            ]
+        }
+    ]
+}
