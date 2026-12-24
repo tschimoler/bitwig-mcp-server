@@ -437,3 +437,242 @@ async def test_exit_layer_without_pushed_change_is_not_confirmed():
     text = await _call(bitwig, "exit_device_layer")
 
     assert "Exiting FX Layer not confirmed" in text
+
+
+# ---- remove_device
+
+
+def _push_chain(*names, selected=None):
+    """Pushes that make the device bank page show `names` in slot order."""
+    pushes = []
+    for slot in range(1, 4):
+        name = names[slot - 1] if slot <= len(names) else None
+        pushes.extend(_sibling(slot, name, selected=int(name == selected)).items())
+    return pushes
+
+
+@pytest.mark.asyncio
+async def test_remove_with_a_different_name_sends_nothing():
+    bitwig = _Bitwig(_chain_state())
+
+    text = await _call(bitwig, "remove_device", {"expected_name": "EQ+"})
+
+    assert text == (
+        'Not removed: the selected device is "Channel Filter", not "EQ+". '
+        "Check get_selected_device before retrying."
+    )
+    bitwig.controller.client.remove_device.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_remove_replies_with_the_new_chain():
+    bitwig = _Bitwig(_chain_state())
+    bitwig.pushes_on("remove_device", _push_chain("HW Instrument"))
+
+    text = await _call(bitwig, "remove_device", {"expected_name": "Channel Filter"})
+
+    bitwig.controller.client.remove_device.assert_called_once_with()
+    assert text == "Removed Channel Filter. Chain: 1 HW Instrument"
+
+
+@pytest.mark.asyncio
+async def test_remove_is_not_sent_again_when_unconfirmed():
+    bitwig = _Bitwig(_chain_state())
+
+    text = await _call(bitwig, "remove_device", {"expected_name": "Channel Filter"})
+
+    bitwig.controller.client.remove_device.assert_called_once_with()
+    assert "not confirmed" in text
+    assert "It was not sent again" in text
+
+
+@pytest.mark.asyncio
+async def test_remove_matches_names_ignoring_fancy_dashes():
+    state = _chain_state() | {"/device/name": "EQ\u2013+"}
+    state |= _sibling(1, "EQ\u2013+", selected=1)
+    bitwig = _Bitwig(state)
+    bitwig.pushes_on("remove_device", _push_chain("HW Instrument"))
+
+    text = await _call(bitwig, "remove_device", {"expected_name": "EQ-+"})
+
+    assert text.startswith("Removed EQ")
+
+
+# ---- duplicate_device
+
+
+@pytest.mark.asyncio
+async def test_duplicate_marks_the_copy_in_the_reply():
+    bitwig = _Bitwig(_chain_state())
+    bitwig.pushes_on(
+        "duplicate_device",
+        _push_chain("Channel Filter", "Channel Filter", "HW Instrument"),
+    )
+
+    text = await _call(bitwig, "duplicate_device")
+
+    bitwig.controller.client.duplicate_device.assert_called_once_with()
+    assert text == (
+        "Duplicated Channel Filter. Chain: 1 Channel Filter, "
+        "2 Channel Filter (copy), 3 HW Instrument"
+    )
+
+
+@pytest.mark.asyncio
+async def test_duplicate_not_confirmed_is_not_resent():
+    bitwig = _Bitwig(_chain_state())
+
+    text = await _call(bitwig, "duplicate_device")
+
+    bitwig.controller.client.duplicate_device.assert_called_once_with()
+    assert "not confirmed" in text
+
+
+@pytest.mark.asyncio
+async def test_duplicate_with_no_device_sends_nothing():
+    bitwig = _Bitwig({"/device/exists": 0})
+
+    text = await _call(bitwig, "duplicate_device")
+
+    assert "No device is selected" in text
+    bitwig.controller.client.duplicate_device.assert_not_called()
+
+
+# ---- select_parameter_page
+
+
+def _pages(*names):
+    """The parameter pages in the current bank, in slot order."""
+    state = {}
+    for slot in range(1, 9):
+        name = names[slot - 1] if slot <= len(names) else None
+        state[f"/device/page/{slot}/exists"] = int(name is not None)
+        state[f"/device/page/{slot}/name"] = name or ""
+        state[f"/device/page/{slot}/selected"] = int(name == "Comp")
+    return state
+
+
+@pytest.mark.asyncio
+async def test_select_page_by_slot_number_is_sent_once():
+    state = _chain_state() | _pages("Comp", "Filter")
+    bitwig = _Bitwig(state)
+    bitwig.pushes_on(
+        "select_device_page",
+        [("/device/page/selected/name", "Filter"), ("/device/page/2/selected", 1)],
+    )
+
+    text = await _call(bitwig, "select_parameter_page", {"page": 2})
+
+    bitwig.controller.client.select_device_page.assert_called_once_with(2)
+    assert "Device: Channel Filter" in text
+
+
+@pytest.mark.asyncio
+async def test_select_page_by_name_pages_the_bank_until_found():
+    state = _chain_state() | _pages("Comp", "Filter")
+    bitwig = _Bitwig(state)
+    bitwig.pushes_on(
+        "page_device_parameter_bank",
+        [(f"/device/page/{s}/exists", 0) for s in range(1, 9)]
+        + [("/device/page/1/exists", 1), ("/device/page/1/name", "9-16")],
+    )
+    bitwig.pushes_on(
+        "select_device_page",
+        [("/device/page/selected/name", "9-16")],
+    )
+
+    text = await _call(bitwig, "select_parameter_page", {"page": "9-16"})
+
+    bitwig.controller.client.page_device_parameter_bank.assert_called_once_with("next")
+    bitwig.controller.client.select_device_page.assert_called_once_with(1)
+    assert "9-16" in text
+
+
+@pytest.mark.asyncio
+async def test_select_page_not_found_after_the_bank_wraps():
+    state = _chain_state() | _pages("Comp", "Filter")
+    bitwig = _Bitwig(state)
+    # The first page of the bank is "Other", then paging wraps back to Comp and Filter
+    banks = [_pages("Other"), _pages("Comp", "Filter")]
+    bitwig.pushes_on(
+        "page_device_parameter_bank",
+        lambda _direction: [(k, v) for k, v in banks.pop(0).items()],
+    )
+
+    text = await _call(bitwig, "select_parameter_page", {"page": "Nope"})
+
+    assert text == 'No parameter page "Nope". Pages in this bank: Comp, Filter.'
+    assert bitwig.controller.client.page_device_parameter_bank.call_count == 2
+    bitwig.controller.client.select_device_page.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_select_page_out_of_range_is_refused():
+    bitwig = _Bitwig(_chain_state() | _pages("Comp"))
+
+    text = await _call(bitwig, "select_parameter_page", {"page": 9})
+
+    assert "between 1 and 8" in text
+    bitwig.controller.client.select_device_page.assert_not_called()
+
+
+# ---- reset_device_parameter
+
+
+@pytest.mark.asyncio
+async def test_reset_empty_slot_is_refused():
+    bitwig = _Bitwig(_chain_state())
+
+    text = await _call(bitwig, "reset_device_parameter", {"param_index": 3})
+
+    assert "has no parameter 3" in text
+    bitwig.controller.client.reset_device_parameter.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_reset_replies_with_the_new_display_value():
+    bitwig = _Bitwig(_chain_state())
+    bitwig.pushes_on(
+        "reset_device_parameter",
+        [("/device/param/2/value", 20), ("/device/param/2/valueStr", "-60.0 dB")],
+    )
+
+    text = await _call(bitwig, "reset_device_parameter", {"param_index": 2})
+
+    bitwig.controller.client.reset_device_parameter.assert_called_once_with(2)
+    assert text == "Threshold reset to -60.0 dB (raw 20)"
+
+
+@pytest.mark.asyncio
+async def test_reset_without_pushed_value_is_not_resent():
+    bitwig = _Bitwig(_chain_state())
+
+    text = await _call(bitwig, "reset_device_parameter", {"param_index": 2})
+
+    bitwig.controller.client.reset_device_parameter.assert_called_once_with(2)
+    assert "already be at its default" in text
+
+
+# ---- next_device_page / previous_device_page
+
+
+@pytest.mark.asyncio
+async def test_next_device_page_replies_with_the_new_chain():
+    bitwig = _Bitwig(_chain_state())
+    bitwig.pushes_on("page_device_bank", [("/device/sibling/1/name", "EQ+")])
+
+    text = await _call(bitwig, "next_device_page")
+
+    bitwig.controller.client.page_device_bank.assert_called_once_with("next")
+    assert text.startswith("Devices: 1 EQ+")
+
+
+@pytest.mark.asyncio
+async def test_previous_device_page_with_no_change_says_so():
+    bitwig = _Bitwig(_chain_state())
+
+    text = await _call(bitwig, "previous_device_page")
+
+    bitwig.controller.client.page_device_bank.assert_called_once_with("previous")
+    assert "did not change" in text
+    assert "first page of devices" in text

@@ -1607,7 +1607,10 @@ def _read_device_chain(controller: BitwigOSCController) -> str:
             "so the list may be for another part of the chain."
         )
     if get(f"/device/sibling/{devices[-1][0] + 1}/exists") is None:
-        result.append("Note: the bank page is full, so there may be more devices.")
+        result.append(
+            "Note: the bank page is full, so there may be more devices. "
+            "Call next_device_page to see them."
+        )
 
     layers = []
     for i in count(1):

@@ -65,6 +65,12 @@ def test_get_bitwig_tools():
         "enter_device_layer",
         "exit_device_layer",
         "toggle_device_window",
+        "remove_device",
+        "duplicate_device",
+        "select_parameter_page",
+        "reset_device_parameter",
+        "next_device_page",
+        "previous_device_page",
         # Recipes
         "list_recipes",
         "apply_recipe",
