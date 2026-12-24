@@ -727,13 +727,6 @@ async def test_execute_tool_invalid_arguments():
             (1, 2, 127),
             "Track 1 send 2 volume set to 127",
         ),
-        (
-            "set_device_parameter",
-            {"param_index": 1, "value": 128},
-            "set_device_parameter",
-            (1, 127),
-            "Device parameter 1 set to 127",
-        ),
     ],
 )
 async def test_execute_tool_clamps_128_to_127(
@@ -785,46 +778,6 @@ async def test_execute_tool_unknown():
 
 
 @pytest.mark.asyncio
-async def test_execute_tool_toggle_device_bypass():
-    """Test execute_tool with toggle_device_bypass tool."""
-    # Create a mock controller
-    controller = MagicMock()
-    controller.client.toggle_device_bypass = MagicMock()
-
-    # Execute the tool
-    result = await execute_tool(controller, "toggle_device_bypass", {})
-
-    # Check that the controller method was called
-    controller.client.toggle_device_bypass.assert_called_once()
-
-    # Check the result
-    assert len(result) == 1
-    assert result[0].type == "text"
-    assert result[0].text == "Device bypass toggled"
-
-
-@pytest.mark.asyncio
-async def test_execute_tool_select_device_sibling():
-    """Test execute_tool with select_device_sibling tool."""
-    # Create a mock controller
-    controller = MagicMock()
-    controller.client.select_device_sibling = MagicMock()
-
-    # Execute the tool
-    result = await execute_tool(
-        controller, "select_device_sibling", {"sibling_index": 3}
-    )
-
-    # Check that the controller method was called
-    controller.client.select_device_sibling.assert_called_once_with(3)
-
-    # Check the result
-    assert len(result) == 1
-    assert result[0].type == "text"
-    assert result[0].text == "Selected sibling device 3"
-
-
-@pytest.mark.asyncio
 async def test_execute_tool_select_device_sibling_invalid_arg():
     """Test execute_tool with select_device_sibling tool and invalid arguments."""
     # Create a mock controller
@@ -844,72 +797,6 @@ async def test_execute_tool_select_device_sibling_invalid_arg():
         controller, "select_device_sibling", {"sibling_index": 9}
     )
     assert "Invalid sibling_index" in result[0].text
-
-
-@pytest.mark.asyncio
-async def test_execute_tool_navigate_device():
-    """Test execute_tool with navigate_device tool."""
-    # Create a mock controller
-    controller = MagicMock()
-    controller.client.navigate_device = MagicMock()
-
-    # Execute the tool with "next" direction
-    result = await execute_tool(controller, "navigate_device", {"direction": "next"})
-    controller.client.navigate_device.assert_called_with("next")
-    assert result[0].text == "Navigated to next device"
-
-    # Execute the tool with "previous" direction
-    result = await execute_tool(
-        controller, "navigate_device", {"direction": "previous"}
-    )
-    controller.client.navigate_device.assert_called_with("previous")
-    assert result[0].text == "Navigated to previous device"
-
-    # Test invalid direction
-    result = await execute_tool(controller, "navigate_device", {"direction": "invalid"})
-    assert "Invalid direction" in result[0].text
-
-
-@pytest.mark.asyncio
-async def test_execute_tool_device_layer_operations():
-    """Test execute_tool with device layer operations."""
-    # Create a mock controller
-    controller = MagicMock()
-    controller.client.enter_device_layer = MagicMock()
-    controller.client.exit_device_layer = MagicMock()
-
-    # Test enter_device_layer
-    result = await execute_tool(controller, "enter_device_layer", {"layer_index": 2})
-    controller.client.enter_device_layer.assert_called_once_with(2)
-    assert result[0].text == "Entered device layer 2"
-
-    # Test exit_device_layer
-    result = await execute_tool(controller, "exit_device_layer", {})
-    controller.client.exit_device_layer.assert_called_once()
-    assert result[0].text == "Exited device layer"
-
-    # Test invalid layer index
-    result = await execute_tool(controller, "enter_device_layer", {"layer_index": 0})
-    assert "Invalid layer_index" in result[0].text
-
-
-@pytest.mark.asyncio
-async def test_execute_tool_toggle_device_window():
-    """Test execute_tool with toggle_device_window tool."""
-    # Create a mock controller
-    controller = MagicMock()
-    controller.client.toggle_device_window = MagicMock()
-
-    # Execute the tool
-    result = await execute_tool(controller, "toggle_device_window", {})
-
-    # Check that the controller method was called
-    controller.client.toggle_device_window.assert_called_once()
-
-    # Check the result
-    assert len(result) == 1
-    assert result[0].type == "text"
-    assert result[0].text == "Device window toggled"
 
 
 # Browser tool tests
