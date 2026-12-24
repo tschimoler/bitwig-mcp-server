@@ -21,7 +21,6 @@ dependencies = [
     "mcp[cli]>=1.4.1",
     "pydantic>=2.10.2",
     "pydantic-settings>=2.6.1",
-    "pytest-asyncio>=0.25.3",
     "python-osc>=1.8.3",
     "chromadb>=0.4.18",
     "sentence-transformers>=2.2.2",
@@ -43,6 +42,7 @@ bitwig-enhance-index = "bitwig_mcp_server.utils.enhance_index:main"
 [tool.uv]
 dev-dependencies = [
     "pytest>=7.2.0",
+    "pytest-asyncio>=0.25.3",
     "pre-commit>=2.20.0",
     "tox-uv>=1.11.3",
     "deptry>=0.20.0",
@@ -54,6 +54,7 @@ dev-dependencies = [
     "mkdocstrings[python]>=0.26.1",
     "mcp[cli]>=1.4.1",
     "types-pyyaml>=6.0",
+    "types-requests>=2.31.0",
 ]
 
 [build-system]
@@ -141,5 +142,3 @@ source = ["bitwig_mcp_server"]
 [tool.deptry.per_rule_ignores]
 # scripts/h9_sysex.py declares python-rtmidi inline and is run with `uv run`
 DEP001 = ["rtmidi"]
-# pytest-asyncio is a pytest plugin, so nothing imports it
-DEP002 = ["pytest-asyncio"]

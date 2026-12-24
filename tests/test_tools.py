@@ -383,18 +383,11 @@ async def test_execute_tool_set_track_solo():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "activated, expected",
-    [
-        (1, "was not selected: Bitwig did not confirm"),
-        (0, "was not selected: it is deactivated. Activate it first"),
-    ],
-)
-async def test_execute_tool_select_track_that_does_not_move(activated, expected):
+async def test_execute_tool_select_track_that_does_not_move():
     controller = _controller_with_messages(
         {
             "/track/1/selected": 0,
-            "/track/1/activated": activated,
+            "/track/1/activated": 1,
             "/track/selected/name": "Chompi FX",
         }
     )
@@ -402,8 +395,86 @@ async def test_execute_tool_select_track_that_does_not_move(activated, expected)
     result = await execute_tool(controller, "select_track", {"track_index": 1})
 
     controller.client.select_track.assert_called_once_with(1)
-    assert f"Track 1 {expected}" in result[0].text
+    assert "Track 1 was not selected: Bitwig did not confirm" in result[0].text
     assert "The selection is on Chompi FX." in result[0].text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "tool, arguments",
+    [
+        ("set_track_volume", {"track_index": 7, "volume": 0.5}),
+        ("set_track_send_volume", {"track_index": 7, "send_index": 1, "volume": 0.5}),
+        (
+            "set_track_send_enabled",
+            {"track_index": 7, "send_index": 1, "enabled": True},
+        ),
+        ("set_track_pan", {"track_index": 7, "pan": 0}),
+        ("toggle_track_mute", {"track_index": 7}),
+        ("set_track_record_arm", {"track_index": 7, "armed": True}),
+        ("set_track_solo", {"track_index": 7, "solo": True}),
+        ("select_track", {"track_index": 7}),
+        ("duplicate_track", {"track_index": 7}),
+        ("rename_track", {"track_index": 7, "name": "Pad"}),
+        ("set_track_record_quantization", {"track_index": 7, "quantization": "off"}),
+        ("setup_live_loop_track", {"track_index": 7}),
+        ("next_live_loop_take", {"current_track_index": 7}),
+    ],
+)
+async def test_writes_to_inactive_track_are_refused_and_nothing_sent(tool, arguments):
+    """Bitwig ignores a write to a deactivated track but reports it done."""
+    controller = _controller_with_messages(
+        {"/track/7/activated": 0, "/track/7/name": "NUSS"}
+    )
+
+    result = await execute_tool(controller, tool, arguments)
+
+    assert result[0].text == (
+        'Track 7 "NUSS" is deactivated, so Bitwig would ignore this. '
+        "Activate it first (activate_track, or apply_recipe)."
+    )
+    assert controller.client.method_calls == []
+
+
+@pytest.mark.asyncio
+async def test_write_to_inactive_track_without_name_still_warns():
+    controller = _controller_with_messages({"/track/7/activated": 0})
+
+    result = await execute_tool(controller, "toggle_track_mute", {"track_index": 7})
+
+    assert result[0].text.startswith("Track 7 is deactivated")
+    controller.client.toggle_track_mute.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("activated", [1, None])
+async def test_write_to_active_or_unreported_track_is_sent(activated):
+    """Only a track Bitwig reports deactivated is refused."""
+    messages = {"/track/7/activated": activated} if activated is not None else {}
+    controller = _controller_with_messages(messages)
+
+    result = await execute_tool(controller, "toggle_track_mute", {"track_index": 7})
+
+    controller.client.toggle_track_mute.assert_called_once_with(7)
+    assert result[0].text == "Track 7 mute toggled"
+
+
+@pytest.mark.asyncio
+async def test_invalid_track_index_is_still_reported_as_invalid():
+    controller = _controller_with_messages({})
+
+    result = await execute_tool(controller, "toggle_track_mute", {"track_index": 0})
+
+    assert "Invalid track_index" in result[0].text
+
+
+def test_track_writes_say_they_are_refused_when_deactivated():
+    tools = {tool.name: tool for tool in get_bitwig_tools()}
+
+    assert "nothing sent" in tools["set_track_volume"].description
+    assert "nothing sent" in tools["select_track"].description
+    assert "nothing sent" not in tools["activate_track"].description
+    assert "nothing sent" not in tools["delete_track"].description
 
 
 @pytest.mark.asyncio
@@ -1444,6 +1515,33 @@ async def test_execute_tool_list_tracks_empty():
 
 
 @pytest.mark.asyncio
+async def test_list_tracks_and_track_info_show_active_state():
+    """Active is yes or no once Bitwig has said, and unknown before that."""
+    controller = _controller_with_messages(
+        {
+            "/track/1/exists": 1,
+            "/track/1/name": "Drums",
+            "/track/1/activated": 1,
+            "/track/2/exists": 1,
+            "/track/2/name": "NUSS",
+            "/track/2/activated": 0,
+            "/track/3/exists": 1,
+            "/track/3/name": "Pad",
+        }
+    )
+
+    text = (await execute_tool(controller, "list_tracks", {}))[0].text
+    assert "Track 1: Drums\n  Active: yes" in text
+    assert "Track 2: NUSS\n  Active: no" in text
+    assert "Track 3: Pad\n  Active: unknown" in text
+
+    info = (await execute_tool(controller, "get_track_info", {"track_index": 2}))[
+        0
+    ].text
+    assert "Index: 2\nActive: no" in info
+
+
+@pytest.mark.asyncio
 async def test_execute_tool_get_track_info():
     """get_track_info returns track details plus its sends."""
     controller = _controller_with_messages(
@@ -2146,6 +2244,8 @@ def _track_active_controller(
             "/track/1/name": "Grandmother",
             # What Bitwig reports after the disarm is sent
             "/track/1/recarm": 0 if disarms else 1,
+            # Deactivated, yet activate and deactivate still have to be sent
+            "/track/1/activated": 0,
         }
     )
     controller.client.set_track_record_arm.side_effect = lambda i, armed: calls.append(
@@ -2185,8 +2285,8 @@ async def test_set_track_active(monkeypatch, tool, verb, slot):
     result = await execute_tool(controller, tool, {"track_index": 1})
 
     assert result[0].text == (
-        f'{verb} sent to track 1 ("Grandmother"). The server can\'t confirm whether '
-        "a track is active yet (PRU-12); check Bitwig."
+        f'{verb} sent to track 1 ("Grandmother"). '
+        "list_tracks shows whether Bitwig reports the track active."
     )
     disarm = [] if slot == 5 else ["arm 1 False"]
     assert calls == [
