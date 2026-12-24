@@ -17,12 +17,16 @@ from mcp.types import TextContent, Tool
 
 from bitwig_mcp_server.macos import bring_bitwig_to_front
 from bitwig_mcp_server.mcp.resources import (
+    _FILTER_COLUMNS,
+    _no_device_text,
+    browser_is_live,
     _read_browser_state,
     _read_device_chain,
     _read_selected_device,
     _read_track_resource,
     _read_track_sends_resource,
     _read_tracks_resource,
+    _siblings,
     track_active,
     track_bank_size,
 )
@@ -1020,7 +1024,11 @@ def get_bitwig_tools() -> List[Tool]:
         ),
         Tool(
             name="device_browser_workflow",
-            description="Complete workflow for browsing and inserting a device",
+            description=(
+                "Open the browser, then step through its tabs, filters and results. "
+                "It does not insert anything: call commit_browser_selection to insert "
+                "the selected device, or cancel_browser to close the browser."
+            ),
             inputSchema={
                 "type": "object",
                 "properties": {
@@ -1326,6 +1334,54 @@ async def _set_browser(
     return await _wait_for_value(controller, address, _is_flag(is_open))
 
 
+def _browser_data_missing(controller: BitwigOSCController) -> bool:
+    """Whether the cached browser is missing filters or results since the server connected.
+
+    DrivenByMoss resends only what changed, so the filters and the results can
+    arrive separately. Any gap counts: no filter name, a filter that exists without
+    its name, or no result.
+    """
+    get = controller.server.get_message
+    filters = range(1, _FILTER_COLUMNS + 1)
+    no_filter_names = all(get(f"/browser/filter/{i}/name") is None for i in filters)
+    unnamed_filter = any(
+        get(f"/browser/filter/{i}/exists") and get(f"/browser/filter/{i}/name") is None
+        for i in filters
+    )
+    no_results = all(get(f"/browser/result/{i}/exists") is None for i in range(1, 17))
+    return no_filter_names or unnamed_filter or no_results
+
+
+async def _seed_browser_once(controller: BitwigOSCController) -> bool:
+    """Seed the browser's filters and results once per server run, if they are missing.
+
+    DrivenByMoss sends the browser only when it opens, and then only what changed
+    since it last sent it. Values from before a restart never arrive, so an open
+    browser can stay empty. The flag is set only when a seed runs, so a skipped
+    check doesn't use up the run's one seed. Returns False only if a seed ran and
+    didn't settle.
+    """
+    server = controller.server
+    if server.browser_seeded or not _browser_data_missing(controller):
+        return True
+    server.browser_seeded = True
+    return await _seed(controller)
+
+
+def _empty_track_text(controller: BitwigOSCController) -> Optional[str]:
+    """Explain an open browser on a track with no devices.
+
+    DrivenByMoss isn't attached to the browser then, so cached data isn't live,
+    whether or not it arrived earlier.
+    """
+    if browser_is_live(controller):
+        return None
+    return (
+        "The browser is open in Bitwig, but DrivenByMoss sends no browser data when "
+        "the track has no devices. Add a device first (see PRU-20)."
+    )
+
+
 async def _open_browser(
     controller: BitwigOSCController, send: Callable[[], None], done: str
 ) -> str:
@@ -1333,9 +1389,22 @@ async def _open_browser(
     # An open browser would confirm at once, whatever the command did
     if controller.server.get_message("/browser/isActive"):
         return "The browser is already open, so nothing was sent. Use cancel_browser first."
-    if await _set_browser(controller, True, send):
-        return done
-    return _unconfirmed_browser_text("open")
+    if not await _set_browser(controller, True, send):
+        return _unconfirmed_browser_text("open")
+    settled = await _seed_browser_once(controller)
+    note = _empty_track_text(controller) if settled else None
+    return f"{done}. {note}" if note else done
+
+
+async def _browser_state(controller: BitwigOSCController) -> str:
+    """get_browser_state, seeding an open browser's data once if it never arrived."""
+    await _ensure_received(controller, "/browser/isActive")
+    if not controller.server.get_message("/browser/isActive"):
+        return await _read_pushed_state(controller, "get_browser_state")
+    settled = await _seed_browser_once(controller)
+    text = await _read_pushed_state(controller, "get_browser_state")
+    note = _empty_track_text(controller) if settled else None
+    return f"{text}\n{note}" if note else text
 
 
 def _unconfirmed_browser_text(command: str) -> str:
@@ -2520,6 +2589,16 @@ async def _apply_session(
     return _recipe_report(applied, failures, notes)
 
 
+async def _await_quiet(controller: BitwigOSCController) -> bool:
+    """Wait for the updates pushed after a change to stop arriving."""
+    server = controller.server
+    return await _wait_until(
+        controller,
+        lambda: time.monotonic() - server.last_state_change >= _PUSH_QUIET,
+        _PUSH_TIMEOUT,
+    )
+
+
 async def _read_pushed_state(controller: BitwigOSCController, name: str) -> str:
     """Answer a device or browser read from the cache.
 
@@ -2527,14 +2606,9 @@ async def _read_pushed_state(controller: BitwigOSCController, name: str) -> str:
     """
     address, reader = _STATE_READERS[name]
     settled = await _ensure_received(controller, address)
-    server = controller.server
-    if not await _wait_until(
-        controller,
-        lambda: time.monotonic() - server.last_state_change >= _PUSH_QUIET,
-        _PUSH_TIMEOUT,
-    ):
+    if not await _await_quiet(controller):
         settled = False
-    if server.get_message(address) is None:
+    if controller.server.get_message(address) is None:
         return (
             "Bitwig has not reported this state. Check that Bitwig is running with "
             "the DrivenByMoss OSC extension."
@@ -2543,6 +2617,266 @@ async def _read_pushed_state(controller: BitwigOSCController, name: str) -> str:
     if not settled:
         text += _incomplete_note(controller, _PUSH_TIMEOUT)
     return text
+
+
+# ---- device writes
+#
+# Each write reads the cache first and sends only what's needed, then waits for the
+# value Bitwig pushes back. A write that isn't confirmed says so, and isn't resent.
+
+_PARAM_TOLERANCE = 0.5  # Raw parameter values are 0-127; Bitwig may round them
+
+
+def _device_key(controller: BitwigOSCController) -> tuple[Any, Optional[int]]:
+    """The cursor device's name, and the chain slot Bitwig flags as selected."""
+    name = controller.server.get_message("/device/name")
+    slot = next(
+        (s for s, n, _, sel in _siblings(controller) if sel and n == name), None
+    )
+    return name, slot
+
+
+async def _no_device(controller: BitwigOSCController) -> Optional[str]:
+    """The reply when no device is selected, or None if one is."""
+    await _ensure_received(controller, "/device/exists")
+    if controller.server.get_message("/device/exists"):
+        return None
+    return _no_device_text(controller)
+
+
+def _chain_list(controller: BitwigOSCController) -> str:
+    """The devices beside the cursor, as "slot name" pairs."""
+    listed = ", ".join(f"{slot} {name}" for slot, name, _, _ in _siblings(controller))
+    return listed or "none"
+
+
+def _numbered(controller: BitwigOSCController, prefix: str, what: str) -> str:
+    """The existing items under `prefix` (parameters or layers), as "index name" pairs."""
+    get = controller.server.get_message
+    items = []
+    index = 1
+    while get(f"{prefix}/{index}/exists") is not None:
+        if get(f"{prefix}/{index}/exists"):
+            items.append(f"{index} {get(f'{prefix}/{index}/name')}")
+        index += 1
+    return ", ".join(items) or f"no {what} on this page"
+
+
+def _raw(value: Any) -> str:
+    return f"{value:g}" if isinstance(value, (int, float)) else str(value)
+
+
+def _near(target: float) -> Callable[[Any], bool]:
+    return lambda v: isinstance(v, (int, float)) and abs(v - target) <= _PARAM_TOLERANCE
+
+
+async def _set_device_parameter(
+    controller: BitwigOSCController, param_index: int, value: float
+) -> str:
+    missing = await _no_device(controller)
+    if missing:
+        return missing
+    prefix = f"/device/param/{param_index}"
+    await _ensure_received(controller, f"{prefix}/exists")
+    get = controller.server.get_message
+    device = get("/device/name")
+    if not get(f"{prefix}/exists"):
+        page = get("/device/page/selected/name")
+        return (
+            f'{device} has no parameter {param_index} on page "{page}". '
+            f"Parameters: {_numbered(controller, '/device/param', 'parameters')}."
+        )
+
+    name = get(f"{prefix}/name")
+    confirmed = await _write(
+        controller,
+        f"{prefix}/value",
+        _near(value),
+        lambda: controller.client.set_device_parameter(param_index, value),
+    )
+    if not confirmed:
+        return (
+            f"{name} parameter {param_index} not confirmed: asked for raw {_raw(value)}, "
+            f"Bitwig last reported {_raw(get(f'{prefix}/value'))}. It may still take "
+            "effect (Takeover Mode must be Immediate), so check get_selected_device "
+            "before retrying."
+        )
+    await _await_quiet(controller)
+    shown = get(f"{prefix}/valueStr") or "?"
+    return f"{name} = {shown} (raw {_raw(get(f'{prefix}/value'))})"
+
+
+async def _navigate_device(controller: BitwigOSCController, direction: str) -> str:
+    missing = await _no_device(controller)
+    if missing:
+        return missing
+    before = _device_key(controller)
+    name, slot = before
+    # The bank page is contiguous, so an empty slot after the cursor's means the end.
+    # A full page (slot 8) may hide more devices, so it is not judged here.
+    if (
+        direction == "next"
+        and slot is not None
+        and slot < 8
+        and controller.server.get_message(f"/device/sibling/{slot + 1}/exists")
+        in (0, False)
+    ):
+        return f"Already at the last device: {name}"
+
+    controller.client.navigate_device(direction)
+    timeout = get_settings().confirm_timeout
+    moved = await _wait_until(
+        controller,
+        lambda: _device_key(controller) != before
+        and _device_key(controller)[0] is not None,
+        timeout,
+    )
+    if not moved:
+        return (
+            f"Navigating to the {direction} device not confirmed within {timeout:g}s: "
+            f"still on {name}. If it is the first or last device, Bitwig stays put. "
+            "Check get_selected_device before retrying."
+        )
+    await _await_quiet(controller)
+    new_name, new_slot = _device_key(controller)
+    where = f" (slot {new_slot})" if new_slot is not None else ""
+    return f"Selected {new_name}{where}"
+
+
+async def _select_device_sibling(
+    controller: BitwigOSCController, sibling_index: int
+) -> str:
+    missing = await _no_device(controller)
+    if missing:
+        return missing
+    prefix = f"/device/sibling/{sibling_index}"
+    await _ensure_received(controller, f"{prefix}/exists")
+    get = controller.server.get_message
+    if not get(f"{prefix}/exists"):
+        return (
+            f"No device in slot {sibling_index} of this chain. "
+            f"Devices: {_chain_list(controller)}."
+        )
+
+    target = get(f"{prefix}/name")
+    before = _device_key(controller)
+    if before == (target, sibling_index):
+        return f"{target} is already selected (slot {sibling_index})"
+
+    controller.client.select_device_sibling(sibling_index)
+    timeout = get_settings().confirm_timeout
+    if await _wait_until(
+        controller,
+        lambda: _device_key(controller) == (target, sibling_index),
+        timeout,
+    ):
+        return f"Selected {target} (slot {sibling_index})"
+    return (
+        f"Selecting {target} (slot {sibling_index}) not confirmed within {timeout:g}s: "
+        f"still on {before[0]}. Check get_selected_device before retrying."
+    )
+
+
+async def _toggle_device_bypass(controller: BitwigOSCController) -> str:
+    missing = await _no_device(controller)
+    if missing:
+        return missing
+    address = "/device/bypass"
+    await _ensure_received(controller, address)
+    name = controller.server.get_message("/device/name")
+    current = controller.server.get_message(address)
+    if current is None:
+        return f"Bitwig has not reported the bypass state of {name}, so it was not toggled."
+
+    was_bypassed = bool(current)
+    # A toggle is never resent: if it isn't confirmed it may still take effect
+    controller.client.toggle_device_bypass()
+    if await _wait_for_value(
+        controller, address, lambda v: v is not None and bool(v) != was_bypassed
+    ):
+        return f"{name} active" if was_bypassed else f"{name} bypassed"
+    state = "bypassed" if was_bypassed else "active"
+    timeout = get_settings().confirm_timeout
+    return (
+        f"Bypass of {name} not confirmed within {timeout:g}s: it is still {state}. "
+        "It may still take effect, so check get_selected_device before retrying."
+    )
+
+
+async def _toggle_device_window(controller: BitwigOSCController) -> str:
+    missing = await _no_device(controller)
+    if missing:
+        return missing
+    address = "/device/window"
+    await _ensure_received(controller, address)
+    was_open = bool(controller.server.get_message(address))
+    controller.client.toggle_device_window()
+    if await _wait_for_value(
+        controller, address, lambda v: v is not None and bool(v) != was_open
+    ):
+        return "Device window closed" if was_open else "Device window opened"
+    timeout = get_settings().confirm_timeout
+    return (
+        f"Device window not confirmed within {timeout:g}s. Native Bitwig devices have "
+        "no window, and only plugins do, so this device may not have one."
+    )
+
+
+async def _enter_device_layer(controller: BitwigOSCController, layer_index: int) -> str:
+    missing = await _no_device(controller)
+    if missing:
+        return missing
+    prefix = f"/device/layer/{layer_index}"
+    await _ensure_received(controller, f"{prefix}/exists")
+    get = controller.server.get_message
+    parent = get("/device/name")
+    if not get(f"{prefix}/exists"):
+        return (
+            f"{parent} has no layer {layer_index}. "
+            f"Layers: {_numbered(controller, '/device/layer', 'layers')}."
+        )
+
+    before = _device_key(controller)
+    was_selected = bool(get(f"{prefix}/selected"))
+    controller.client.enter_device_layer(layer_index)
+    timeout = get_settings().confirm_timeout
+
+    def entered() -> bool:
+        if _device_key(controller) != before:
+            return True
+        return not was_selected and bool(get(f"{prefix}/selected"))
+
+    if not await _wait_until(controller, entered, timeout):
+        return (
+            f"Layer {layer_index} of {parent} not confirmed within {timeout:g}s: the "
+            f"cursor is still on {before[0]}. Check list_device_chain before retrying."
+        )
+    await _await_quiet(controller)
+    name = get("/device/name")
+    if name == parent:
+        return (
+            f"Layer {layer_index} of {parent} is empty, so the cursor stayed on {parent}. "
+            "Devices can't be inserted into an empty layer yet."
+        )
+    return f"Entered layer {layer_index} of {parent}. First device: {name}"
+
+
+async def _exit_device_layer(controller: BitwigOSCController) -> str:
+    missing = await _no_device(controller)
+    if missing:
+        return missing
+    before = _device_key(controller)
+    controller.client.exit_device_layer()
+    timeout = get_settings().confirm_timeout
+    if not await _wait_until(
+        controller, lambda: _device_key(controller) != before, timeout
+    ):
+        return (
+            f"Exiting {before[0]} not confirmed within {timeout:g}s: the cursor is still "
+            "on it. It may not be inside a layer."
+        )
+    await _await_quiet(controller)
+    return f"Exited to {_device_key(controller)[0]}"
 
 
 async def execute_tool(
@@ -2819,6 +3153,10 @@ async def _execute_tool(
                 text += _incomplete_note(controller)
             return [TextContent(type="text", text=text)]
 
+        elif name == "get_browser_state":
+            text = await _browser_state(controller)
+            return [TextContent(type="text", text=text)]
+
         elif name in _STATE_READERS:
             text = await _read_pushed_state(controller, name)
             return [TextContent(type="text", text=text)]
@@ -3088,16 +3426,12 @@ async def _execute_tool(
 
             value = _fader_value("value", value)
 
-            controller.client.set_device_parameter(param_index, value)
-            return [
-                TextContent(
-                    type="text", text=f"Device parameter {param_index} set to {value}"
-                )
-            ]
+            text = await _set_device_parameter(controller, param_index, value)
+            return [TextContent(type="text", text=text)]
 
         elif name == "toggle_device_bypass":
-            controller.client.toggle_device_bypass()
-            return [TextContent(type="text", text="Device bypass toggled")]
+            text = await _toggle_device_bypass(controller)
+            return [TextContent(type="text", text=text)]
 
         elif name == "select_device_sibling":
             sibling_index = arguments.get("sibling_index")
@@ -3112,12 +3446,8 @@ async def _execute_tool(
             ):
                 raise ValueError("Invalid sibling_index: must be between 1 and 8")
 
-            controller.client.select_device_sibling(sibling_index)
-            return [
-                TextContent(
-                    type="text", text=f"Selected sibling device {sibling_index}"
-                )
-            ]
+            text = await _select_device_sibling(controller, sibling_index)
+            return [TextContent(type="text", text=text)]
 
         elif name == "navigate_device":
             direction = arguments.get("direction")
@@ -3128,8 +3458,8 @@ async def _execute_tool(
             if direction not in ["next", "previous"]:
                 raise ValueError("Invalid direction: must be 'next' or 'previous'")
 
-            controller.client.navigate_device(direction)
-            return [TextContent(type="text", text=f"Navigated to {direction} device")]
+            text = await _navigate_device(controller, direction)
+            return [TextContent(type="text", text=text)]
 
         elif name == "enter_device_layer":
             layer_index = arguments.get("layer_index")
@@ -3140,18 +3470,16 @@ async def _execute_tool(
             if not isinstance(layer_index, int) or layer_index < 1 or layer_index > 8:
                 raise ValueError("Invalid layer_index: must be between 1 and 8")
 
-            controller.client.enter_device_layer(layer_index)
-            return [
-                TextContent(type="text", text=f"Entered device layer {layer_index}")
-            ]
+            text = await _enter_device_layer(controller, layer_index)
+            return [TextContent(type="text", text=text)]
 
         elif name == "exit_device_layer":
-            controller.client.exit_device_layer()
-            return [TextContent(type="text", text="Exited device layer")]
+            text = await _exit_device_layer(controller)
+            return [TextContent(type="text", text=text)]
 
         elif name == "toggle_device_window":
-            controller.client.toggle_device_window()
-            return [TextContent(type="text", text="Device window toggled")]
+            text = await _toggle_device_window(controller)
+            return [TextContent(type="text", text=text)]
 
         # Browser tools
         elif name == "browse_insert_device":

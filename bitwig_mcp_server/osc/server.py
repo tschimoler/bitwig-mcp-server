@@ -110,6 +110,9 @@ class BitwigOSCServer:
         self.running = False
         # Which track bank Bitwig last reported, None until it has
         self.fx_bank_active: Optional[bool] = None
+        # Whether the browser has been seeded this run. DrivenByMoss sends browser
+        # data only when it changes, so a seed is needed once after connecting.
+        self.browser_seeded: bool = False
         self.received_messages: dict[str, Any] = {}
         # The last value of each /track/ address as sent, whichever bank it was
         # for. DrivenByMoss only sends what differs from what it last sent there,

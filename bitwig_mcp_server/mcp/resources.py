@@ -1358,6 +1358,19 @@ def _read_browser_filter_item_selected_resource(
     return f"Filter {filter_index}, Item {item_index} Selected: {bool(item_selected)}"
 
 
+def browser_is_live(controller: BitwigOSCController) -> bool:
+    """Whether the cached browser data is live.
+
+    With no device on the selected track, DrivenByMoss isn't attached to its browser,
+    so whatever is cached came from an earlier session.
+    """
+    return controller.server.get_message("/device/exists") not in (0, False)
+
+
+def _cached_label(live: bool) -> str:
+    return "" if live else " (not live: cached from an earlier browser session)"
+
+
 def _read_browser_results_resource(controller: BitwigOSCController) -> str:
     """Read browser results information
 
@@ -1367,7 +1380,7 @@ def _read_browser_results_resource(controller: BitwigOSCController) -> str:
     Returns:
         Information about browser results
     """
-    result = ["Browser Results:"]
+    result = [f"Browser Results{_cached_label(browser_is_live(controller))}:"]
 
     # Check for results
     has_results = False
@@ -1645,7 +1658,7 @@ def _read_browser_state(controller: BitwigOSCController) -> str:
         "Browser: open",
         # DrivenByMoss sends the constant "Result" here, whichever tab is shown
         "Tab: not reported by DrivenByMoss",
-        "Filters:",
+        f"Filters{_cached_label(browser_is_live(controller))}:",
     ]
     for i in range(1, _FILTER_COLUMNS + 1):
         prefix = f"/browser/filter/{i}"
