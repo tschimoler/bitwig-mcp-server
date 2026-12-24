@@ -965,7 +965,11 @@ def get_bitwig_tools() -> List[Tool]:
         ),
         Tool(
             name="reset_device_parameter",
-            description="Reset a parameter of the selected device to its default value",
+            description=(
+                "Reset a parameter of the selected device to Bitwig's own default for "
+                "that parameter (what double-clicking its knob gives), not the values the "
+                "device had when inserted."
+            ),
             inputSchema={
                 "type": "object",
                 "properties": {
@@ -2718,6 +2722,18 @@ async def _no_device(controller: BitwigOSCController) -> Optional[str]:
     return _no_device_text(controller)
 
 
+async def _no_selection_but_chain(controller: BitwigOSCController) -> Optional[str]:
+    """Like _no_device, but nothing selected on a track with devices is not refused.
+
+    After a removal Bitwig may leave nothing selected while the chain still has
+    devices; these tools can select one of them again.
+    """
+    await _ensure_received(controller, "/device/exists")
+    if controller.server.get_message("/device/exists") or _siblings(controller):
+        return None
+    return _no_device_text(controller)
+
+
 def _chain_snapshot(controller: BitwigOSCController) -> List[tuple[int, Any]]:
     """The (slot, name) pairs in the device bank page, to see a chain change."""
     return [(slot, name) for slot, name, _, _ in _siblings(controller)]
@@ -2786,7 +2802,7 @@ async def _set_device_parameter(
 
 
 async def _navigate_device(controller: BitwigOSCController, direction: str) -> str:
-    missing = await _no_device(controller)
+    missing = await _no_selection_but_chain(controller)
     if missing:
         return missing
     before = _device_key(controller)
@@ -2825,7 +2841,7 @@ async def _navigate_device(controller: BitwigOSCController, direction: str) -> s
 async def _select_device_sibling(
     controller: BitwigOSCController, sibling_index: int
 ) -> str:
-    missing = await _no_device(controller)
+    missing = await _no_selection_but_chain(controller)
     if missing:
         return missing
     prefix = f"/device/sibling/{sibling_index}"
@@ -2985,7 +3001,12 @@ async def _remove_device(controller: BitwigOSCController, expected_name: str) ->
             "Check get_selected_device before retrying."
         )
 
-    before = _chain_snapshot(controller)
+    siblings = _siblings(controller)
+    before = [(slot, name) for slot, name, _, _ in siblings]
+    removed_at = next(
+        (i for i, (_, n, _, sel) in enumerate(siblings) if sel and n == current),
+        next((i for i, (_, n, _, _) in enumerate(siblings) if n == current), 0),
+    )
     controller.client.remove_device()
     timeout = get_settings().confirm_timeout
     if not await _wait_until(
@@ -2996,7 +3017,28 @@ async def _remove_device(controller: BitwigOSCController, expected_name: str) ->
             "effect, so check list_device_chain before retrying. It was not sent again."
         )
     await _await_quiet(controller)
-    return f"Removed {current}. Chain: {_chain_list(controller)}"
+
+    # Bitwig leaves nothing selected after a removal. Select the device before the
+    # removed one, or the one that moved into its place if it was the first.
+    remaining = _siblings(controller)
+    if not remaining:
+        return f"Removed {current}. The track has no devices left."
+    neighbour = remaining[removed_at - 1] if removed_at > 0 else remaining[0]
+    slot, target, _, _ = neighbour
+    chain = _chain_list(controller)
+    key = (target, slot)
+    if _device_key(controller) != key:
+        controller.client.select_device_sibling(slot)
+        if not await _wait_until(
+            controller, lambda: _device_key(controller) == key, timeout
+        ):
+            return (
+                f"Removed {current}. Chain: {chain}. Selecting {target} (slot {slot}) "
+                f"not confirmed within {timeout:g}s. It was not sent again; check "
+                "get_selected_device."
+            )
+        await _await_quiet(controller)
+    return f"Removed {current}. Chain: {chain}. Selected {target} (slot {slot})"
 
 
 async def _duplicate_device(controller: BitwigOSCController) -> str:

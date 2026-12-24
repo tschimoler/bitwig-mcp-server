@@ -110,7 +110,7 @@ resend its state each way, so a call can take 15 seconds or more.
 - **remove_device**: Remove the selected device, if its name matches `expected_name` (not undoable here)
 - **duplicate_device**: Duplicate the selected device; the copy is marked in the reply
 - **select_parameter_page**: Select a parameter page by name (paging the bank to find it) or by slot 1-8
-- **reset_device_parameter**: Reset a parameter (1-8) of the selected device to its default
+- **reset_device_parameter**: Reset a parameter (1-8) of the selected device to Bitwig's default for it (not the device's values when inserted)
 - **next_device_page** / **previous_device_page**: Page through devices in the chain, 8 at a time
 
 ### Project and Actions

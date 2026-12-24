@@ -465,14 +465,81 @@ async def test_remove_with_a_different_name_sends_nothing():
 
 
 @pytest.mark.asyncio
-async def test_remove_replies_with_the_new_chain():
+async def test_remove_first_device_selects_the_one_that_moved_up():
     bitwig = _Bitwig(_chain_state())
-    bitwig.pushes_on("remove_device", _push_chain("HW Instrument"))
+    bitwig.pushes_on(
+        "remove_device", _push_chain("HW Instrument") + [("/device/exists", 0)]
+    )
+    bitwig.pushes_on(
+        "select_device_sibling",
+        [
+            ("/device/name", "HW Instrument"),
+            ("/device/sibling/1/selected", 1),
+            ("/device/exists", 1),
+        ],
+    )
 
     text = await _call(bitwig, "remove_device", {"expected_name": "Channel Filter"})
 
     bitwig.controller.client.remove_device.assert_called_once_with()
-    assert text == "Removed Channel Filter. Chain: 1 HW Instrument"
+    bitwig.controller.client.select_device_sibling.assert_called_once_with(1)
+    assert text == (
+        "Removed Channel Filter. Chain: 1 HW Instrument. Selected HW Instrument (slot 1)"
+    )
+
+
+@pytest.mark.asyncio
+async def test_remove_later_device_selects_the_one_before_it():
+    state = _chain_state() | {"/device/name": "HW Instrument"}
+    state |= _sibling(1, "Channel Filter") | _sibling(2, "HW Instrument", selected=1)
+    bitwig = _Bitwig(state)
+    bitwig.pushes_on(
+        "remove_device", _push_chain("Channel Filter") + [("/device/exists", 0)]
+    )
+    bitwig.pushes_on(
+        "select_device_sibling",
+        [
+            ("/device/name", "Channel Filter"),
+            ("/device/sibling/1/selected", 1),
+            ("/device/exists", 1),
+        ],
+    )
+
+    text = await _call(bitwig, "remove_device", {"expected_name": "HW Instrument"})
+
+    bitwig.controller.client.select_device_sibling.assert_called_once_with(1)
+    assert text == (
+        "Removed HW Instrument. Chain: 1 Channel Filter. Selected Channel Filter (slot 1)"
+    )
+
+
+@pytest.mark.asyncio
+async def test_remove_last_device_says_the_track_has_none_left():
+    state = _chain_state() | _sibling(2)
+    state["/device/name"] = "Channel Filter"
+    bitwig = _Bitwig(state)
+    bitwig.pushes_on("remove_device", _push_chain() + [("/device/exists", 0)])
+
+    text = await _call(bitwig, "remove_device", {"expected_name": "Channel Filter"})
+
+    assert text == "Removed Channel Filter. The track has no devices left."
+    bitwig.controller.client.select_device_sibling.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_remove_neighbour_selection_not_confirmed_is_not_resent():
+    bitwig = _Bitwig(_chain_state())
+    bitwig.pushes_on(
+        "remove_device", _push_chain("HW Instrument") + [("/device/exists", 0)]
+    )
+
+    text = await _call(bitwig, "remove_device", {"expected_name": "Channel Filter"})
+
+    bitwig.controller.client.select_device_sibling.assert_called_once_with(1)
+    assert text.startswith(
+        "Removed Channel Filter. Chain: 1 HW Instrument. Selecting HW Instrument"
+    )
+    assert "It was not sent again" in text
 
 
 @pytest.mark.asyncio
@@ -676,3 +743,54 @@ async def test_previous_device_page_with_no_change_says_so():
     bitwig.controller.client.page_device_bank.assert_called_once_with("previous")
     assert "did not change" in text
     assert "first page of devices" in text
+
+
+# ---- nothing selected, but the chain still has devices
+
+
+@pytest.mark.asyncio
+async def test_navigate_selects_from_a_chain_when_nothing_is_selected():
+    state = _chain_state() | {"/device/exists": 0}
+    bitwig = _Bitwig(state)
+    bitwig.pushes_on(
+        "navigate_device",
+        [
+            ("/device/exists", 1),
+            ("/device/name", "HW Instrument"),
+            ("/device/sibling/2/selected", 1),
+        ],
+    )
+
+    text = await _call(bitwig, "navigate_device", {"direction": "next"})
+
+    bitwig.controller.client.navigate_device.assert_called_once_with("next")
+    assert text == "Selected HW Instrument (slot 2)"
+
+
+@pytest.mark.asyncio
+async def test_sibling_selects_from_a_chain_when_nothing_is_selected():
+    state = _chain_state() | {"/device/exists": 0}
+    bitwig = _Bitwig(state)
+    bitwig.pushes_on(
+        "select_device_sibling",
+        [
+            ("/device/exists", 1),
+            ("/device/name", "HW Instrument"),
+            ("/device/sibling/2/selected", 1),
+        ],
+    )
+
+    text = await _call(bitwig, "select_device_sibling", {"sibling_index": 2})
+
+    bitwig.controller.client.select_device_sibling.assert_called_once_with(2)
+    assert text == "Selected HW Instrument (slot 2)"
+
+
+@pytest.mark.asyncio
+async def test_navigate_on_an_empty_track_is_still_refused():
+    bitwig = _Bitwig({"/device/exists": 0, "/device/sibling/1/exists": 0})
+
+    text = await _call(bitwig, "navigate_device", {"direction": "next"})
+
+    assert "No device is selected" in text
+    bitwig.controller.client.navigate_device.assert_not_called()
