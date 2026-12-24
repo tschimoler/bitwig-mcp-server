@@ -17,6 +17,16 @@ from .exceptions import (
 
 logger = logging.getLogger(__name__)
 
+
+def _bank_symbol(direction: str) -> str:
+    """The OSC suffix for stepping a bank forward ("+") or back ("-")"""
+    if direction not in ["next", "previous"]:
+        raise InvalidParameterError(
+            "direction", direction, "must be either 'next' or 'previous'"
+        )
+    return "+" if direction == "next" else "-"
+
+
 # Default OSC settings (matching Bitwig/git-moss defaults)
 DEFAULT_BITWIG_IP = "127.0.0.1"
 DEFAULT_SEND_PORT = 8000  # Port Bitwig listens on
@@ -823,6 +833,88 @@ class BitwigOSCClient:
             )
 
         self.send(f"/device/select/{device_index}", 1)
+
+    def remove_device(self) -> None:
+        """Remove the selected device from its chain
+
+        Raises:
+            ConnectionError: If unable to send the command
+        """
+        self.send("/device/remove", None)
+
+    def duplicate_device(self) -> None:
+        """Duplicate the selected device, placing the copy after it
+
+        Raises:
+            ConnectionError: If unable to send the command
+        """
+        self.send("/device/duplicate", None)
+
+    def select_device_page(self, page_index: int) -> None:
+        """Select one of the parameter pages shown in the device bank
+
+        Args:
+            page_index: Page slot in the bank (1-8)
+
+        Raises:
+            InvalidParameterError: If page_index is invalid
+            ConnectionError: If unable to send the command
+        """
+        if not isinstance(page_index, int):
+            raise InvalidParameterError("page_index", page_index, "must be an integer")
+
+        if page_index < 1 or page_index > 8:
+            raise InvalidParameterError(
+                "page_index", page_index, "must be between 1 and 8"
+            )
+
+        self.send(f"/device/page/{page_index}/selected", 1)
+
+    def page_device_parameter_bank(self, direction: str) -> None:
+        """Move the parameter page bank to the next or previous set of 8 pages
+
+        Args:
+            direction: "next" or "previous"
+
+        Raises:
+            InvalidParameterError: If direction is invalid
+            ConnectionError: If unable to send the command
+        """
+        self.send(f"/device/param/bank/page/{_bank_symbol(direction)}", None)
+
+    def page_device_bank(self, direction: str) -> None:
+        """Move the device bank to the next or previous page of devices
+
+        Args:
+            direction: "next" or "previous"
+
+        Raises:
+            InvalidParameterError: If direction is invalid
+            ConnectionError: If unable to send the command
+        """
+        self.send(f"/device/bank/page/{_bank_symbol(direction)}", None)
+
+    def reset_device_parameter(self, param_index: int) -> None:
+        """Reset a device parameter to its default value
+
+        Args:
+            param_index: Parameter index (1-8)
+
+        Raises:
+            InvalidParameterError: If param_index is invalid
+            ConnectionError: If unable to send the command
+        """
+        if not isinstance(param_index, int):
+            raise InvalidParameterError(
+                "param_index", param_index, "must be an integer"
+            )
+
+        if param_index < 1 or param_index > 8:
+            raise InvalidParameterError(
+                "param_index", param_index, "must be between 1 and 8"
+            )
+
+        self.send(f"/device/param/{param_index}/reset", None)
 
     # Browser controls based on OSC documentation
     def browse_for_device(self, position: str = "after") -> None:
