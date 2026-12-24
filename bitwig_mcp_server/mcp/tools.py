@@ -17,6 +17,7 @@ from mcp.types import TextContent, Tool
 
 from bitwig_mcp_server.macos import bring_bitwig_to_front
 from bitwig_mcp_server.mcp.resources import (
+    _FILTER_COLUMNS,
     _read_browser_state,
     _read_device_chain,
     _read_selected_device,
@@ -1263,6 +1264,43 @@ async def _set_browser(
     return await _wait_for_value(controller, address, _is_flag(is_open))
 
 
+def _browser_data_received(controller: BitwigOSCController) -> bool:
+    """Whether any browser filter or result has arrived since the server connected."""
+    get = controller.server.get_message
+    return any(
+        get(f"/browser/filter/{i}/name") is not None
+        for i in range(1, _FILTER_COLUMNS + 1)
+    ) or any(get(f"/browser/result/{i}/exists") is not None for i in range(1, 17))
+
+
+async def _seed_browser_once(controller: BitwigOSCController) -> bool:
+    """Seed the browser's filters and results once per server run, if never received.
+
+    DrivenByMoss sends the browser only when it opens, and then only what changed
+    since it last sent it. Values from before a restart never arrive, so an open
+    browser can stay empty. Returns False only if a seed ran and didn't settle.
+    """
+    server = controller.server
+    if server.browser_seeded:
+        return True
+    server.browser_seeded = True
+    if _browser_data_received(controller):
+        return True
+    return await _seed(controller)
+
+
+def _no_browser_data_text(controller: BitwigOSCController) -> Optional[str]:
+    """Explain an open browser with no data: DrivenByMoss sends none to an empty track."""
+    if _browser_data_received(controller) or controller.server.get_message(
+        "/device/exists"
+    ):
+        return None
+    return (
+        "The browser is open in Bitwig, but DrivenByMoss sends no browser data when "
+        "the track has no devices. Add a device first (see PRU-20)."
+    )
+
+
 async def _open_browser(
     controller: BitwigOSCController, send: Callable[[], None], done: str
 ) -> str:
@@ -1270,9 +1308,22 @@ async def _open_browser(
     # An open browser would confirm at once, whatever the command did
     if controller.server.get_message("/browser/isActive"):
         return "The browser is already open, so nothing was sent. Use cancel_browser first."
-    if await _set_browser(controller, True, send):
-        return done
-    return _unconfirmed_browser_text("open")
+    if not await _set_browser(controller, True, send):
+        return _unconfirmed_browser_text("open")
+    settled = await _seed_browser_once(controller)
+    note = _no_browser_data_text(controller) if settled else None
+    return f"{done}. {note}" if note else done
+
+
+async def _browser_state(controller: BitwigOSCController) -> str:
+    """get_browser_state, seeding an open browser's data once if it never arrived."""
+    await _ensure_received(controller, "/browser/isActive")
+    if not controller.server.get_message("/browser/isActive"):
+        return await _read_pushed_state(controller, "get_browser_state")
+    settled = await _seed_browser_once(controller)
+    text = await _read_pushed_state(controller, "get_browser_state")
+    note = _no_browser_data_text(controller) if settled else None
+    return f"{text}\n{note}" if note else text
 
 
 def _unconfirmed_browser_text(command: str) -> str:
@@ -2742,6 +2793,10 @@ async def _execute_tool(
             text = f"{info}\n\n{sends}"
             if not settled:
                 text += _incomplete_note(controller)
+            return [TextContent(type="text", text=text)]
+
+        elif name == "get_browser_state":
+            text = await _browser_state(controller)
             return [TextContent(type="text", text=text)]
 
         elif name in _STATE_READERS:

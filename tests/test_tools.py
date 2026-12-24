@@ -960,6 +960,123 @@ async def test_browse_when_already_open(tool):
     assert not controller.client.method_calls
 
 
+_BROWSER_DATA = {
+    "/browser/filter/1/exists": 1,
+    "/browser/filter/1/name": "Category",
+    "/browser/filter/1/item/1/exists": 1,
+    "/browser/filter/1/item/1/name": "Instruments",
+    "/browser/filter/1/item/1/isSelected": 1,
+    "/browser/result/1/exists": 1,
+    "/browser/result/1/name": "Grandmother",
+}
+
+
+def _browser_seeding_controller(*, device=True, data_on_refresh=True):
+    """A browser that opens and closes, with a refresh that may bring browser data."""
+    controller, state = _browser_controller()
+    state["/device/exists"] = int(device)
+    controller.client.refresh.side_effect = lambda: state.update(
+        _BROWSER_DATA if data_on_refresh else {}
+    )
+    return controller, state
+
+
+@pytest.mark.asyncio
+async def test_browser_open_seeds_an_empty_cache_once():
+    """A browser opened with no data seeds once, and a later open seeds nothing."""
+    controller, _ = _browser_seeding_controller(data_on_refresh=False)
+
+    await execute_tool(controller, "browse_insert_device", {})
+    await execute_tool(controller, "cancel_browser", {})
+    await execute_tool(controller, "browse_device_presets", {})
+
+    controller.client.refresh.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_browser_open_skips_seed_when_data_arrived():
+    """Browser data already in the cache means nothing is refreshed."""
+    controller, state = _browser_seeding_controller()
+    state.update(_BROWSER_DATA)
+
+    result = await execute_tool(controller, "browse_insert_device", {})
+
+    controller.client.refresh.assert_not_called()
+    assert "Browser opened to insert device after" in result[0].text
+
+
+@pytest.mark.asyncio
+async def test_browser_open_on_empty_track_says_so():
+    """No browser data after the seed, and no device: the reply says why."""
+    controller, _ = _browser_seeding_controller(device=False, data_on_refresh=False)
+
+    result = await execute_tool(controller, "browse_insert_device", {})
+
+    assert "Browser opened to insert device after" in result[0].text
+    assert "sends no browser data when the track has no devices" in result[0].text
+    assert "PRU-20" in result[0].text
+
+
+@pytest.mark.asyncio
+async def test_browser_open_with_device_but_no_data_has_no_note():
+    """With a device on the track, missing data is not blamed on the track."""
+    controller, _ = _browser_seeding_controller(device=True, data_on_refresh=False)
+
+    result = await execute_tool(controller, "browse_device_presets", {})
+
+    assert "has no devices" not in result[0].text
+
+
+@pytest.mark.asyncio
+async def test_browser_open_unsettled_seed_has_no_empty_track_note():
+    """A seed that didn't settle can't show that the track is empty."""
+    controller, _ = _browser_seeding_controller(device=False, data_on_refresh=False)
+    controller.server.wait_for_quiet.return_value = False
+
+    result = await execute_tool(controller, "browse_insert_device", {})
+
+    assert "has no devices" not in result[0].text
+
+
+@pytest.mark.asyncio
+async def test_get_browser_state_seeds_open_browser_and_names_filters():
+    """get_browser_state seeds an open browser once, then names filters and selections."""
+    controller, state = _browser_seeding_controller()
+    state["/browser/isActive"] = 1
+    controller.client.refresh.side_effect = lambda: state.update(_BROWSER_DATA)
+
+    result = await execute_tool(controller, "get_browser_state", {})
+
+    controller.client.refresh.assert_called_once()
+    assert "1: Category: Instruments" in result[0].text
+    assert "Grandmother" in result[0].text
+
+    await execute_tool(controller, "get_browser_state", {})
+    controller.client.refresh.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_get_browser_state_closed_does_not_seed():
+    """A closed browser has nothing to seed."""
+    controller, _ = _browser_seeding_controller()
+
+    result = await execute_tool(controller, "get_browser_state", {})
+
+    controller.client.refresh.assert_not_called()
+    assert result[0].text == "Browser: closed"
+
+
+@pytest.mark.asyncio
+async def test_get_browser_state_open_empty_track_says_so():
+    """get_browser_state gives the empty-track reason when the browser has no data."""
+    controller, state = _browser_seeding_controller(device=False, data_on_refresh=False)
+    state["/browser/isActive"] = 1
+
+    result = await execute_tool(controller, "get_browser_state", {})
+
+    assert "has no devices" in result[0].text
+
+
 @pytest.mark.asyncio
 async def test_execute_tool_browse_insert_device():
     """Test execute_tool with browse_insert_device tool."""
@@ -1268,6 +1385,7 @@ def _controller_with_messages(messages):
     controller = MagicMock()
     controller.client = MagicMock()
     controller.server.fx_bank_active = None
+    controller.server.browser_seeded = False
     controller.server.get_message.side_effect = messages.get
     controller.server.wait_for_quiet.return_value = True
     controller.server.wait_until.return_value = True
