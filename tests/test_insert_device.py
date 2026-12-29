@@ -184,7 +184,8 @@ async def test_insert_after_last_device_on_the_first_page():
     assert rig.chain == ["HW Instrument", "Compressor"]
     assert text == (
         "Inserted Compressor after HW Instrument. "
-        "Chain: 1 HW Instrument, 2 Compressor"
+        "Chain: 1 HW Instrument, 2 Compressor. "
+        "No devices item of File Type was found, so the walk was unfiltered."
     )
     navigate = rig.bitwig.controller.client.navigate_browser_result
     assert navigate.call_args_list == [call("+"), call("+")]
@@ -248,6 +249,46 @@ async def test_a_missing_name_cancels_and_suggests_the_closest():
     assert "Closest: Compressor" in text
     rig.bitwig.controller.client.commit_browser_selection.assert_not_called()
     rig.bitwig.controller.client.cancel_browser.assert_called_once_with()
+
+
+# Bitwig's device list as it lists it: a variant sorts before its plain name
+PAGE_ONE = [
+    "Amp", "Audio Receiver", "Bit-8", "Blur", "Chain", "Chorus+", "Chorus", "Comb",
+    "Compressor+", "Compressor", "Convolution", "DC Offset", "De-Esser", "Delay+",
+    "Delay-1", "Delay-2",
+]  # fmt: skip
+PAGE_TWO = [
+    "Echo", "EQ+", "EQ", "Exciter", "Flanger+", "Flanger", "Frequency Shifter", "Gate",
+    "Grain Delay", "Hybrid Reverb", "Instrument Rack", "Limiter+", "Limiter",
+    "Mid-Side Processor", "Multiband Compressor", "Note Velocity",
+]  # fmt: skip
+PAGE_THREE = [
+    "Peak Limiter",
+    "Phaser+",
+    "Phaser",
+    "Reverb",
+    "Saturator",
+    "Tool",
+    "Zebra",
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "wanted", ["Compressor", "Delay-2", "Chorus", "Peak Limiter", "Tool"]
+)
+async def test_walk_follows_bitwigs_order_for_variants(wanted):
+    """A "+" variant sorts before its plain name, which is not the end of the devices."""
+    rig = _Rig(
+        chain=["HW Instrument"],
+        selected=1,
+        results=PAGE_ONE + PAGE_TWO + PAGE_THREE,
+    )
+
+    text = await _call(rig.bitwig, "insert_device", {"name": wanted})
+
+    assert text.startswith(f"Inserted {wanted} after HW Instrument.")
+    rig.bitwig.controller.client.commit_browser_selection.assert_called_once_with()
 
 
 @pytest.mark.asyncio

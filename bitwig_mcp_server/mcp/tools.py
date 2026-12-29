@@ -3250,6 +3250,14 @@ async def _step_result(controller: BitwigOSCController, direction: str) -> bool:
     return changed
 
 
+def _order_key(name: str) -> str:
+    """A device name as Bitwig sorts it: case-blind, and without a variant's "+".
+
+    Bitwig lists "Chorus+" before "Chorus", so the "+" must not count as order.
+    """
+    return name.strip().rstrip("+").strip().lower()
+
+
 def _filter_items(
     controller: BitwigOSCController, column: int
 ) -> tuple[tuple[str, bool], ...]:
@@ -3264,11 +3272,12 @@ def _filter_items(
     return tuple(items)
 
 
-async def _restrict_to_devices(controller: BitwigOSCController) -> Optional[int]:
+async def _restrict_to_devices(
+    controller: BitwigOSCController,
+) -> Optional[tuple[int, str]]:
     """Set the File Type filter to its devices item, so the walk ends with the devices.
 
-    Returns the column set, or None if there is no such item; the filter is then
-    reset to where it was found.
+    Returns the column and the item name set, or None if there is no such item.
     """
     get = controller.server.get_message
     column = next(
@@ -3296,7 +3305,7 @@ async def _restrict_to_devices(controller: BitwigOSCController) -> Optional[int]
     for _ in range(_FILTER_STEPS):
         items = _filter_items(controller, column)
         if any(selected and name == target for name, selected in items):
-            return column
+            return column, target
         controller.client.navigate_browser_filter(column, "+")
         moved = await _wait_until(
             controller,
@@ -3388,7 +3397,11 @@ async def _find_browser_result(
         name = raw.strip()
         position = len(seen)
         seen.append(name)
-        if device_list and position and name.lower() < seen[position - 1].lower():
+        if (
+            device_list
+            and position
+            and _order_key(name) < _order_key(seen[position - 1])
+        ):
             boundary = True
             break
         if name == wanted:
@@ -3504,7 +3517,8 @@ async def _insert_after(
         return False, failure
     column: Optional[int] = None
     try:
-        column = await _restrict_to_devices(controller)
+        restricted = await _restrict_to_devices(controller)
+        column = restricted[0] if restricted else None
         missing = await _find_browser_result(
             controller, name, "device", column, device_list=True
         )
@@ -3527,8 +3541,14 @@ async def _insert_after(
         _abandon_browser(controller, column)
         raise
     await _await_quiet(controller)
+    walk = (
+        f"Walked the devices item of File Type ({restricted[1]})"
+        if restricted
+        else "No devices item of File Type was found, so the walk was unfiltered"
+    )
     return True, (
-        f"Inserted {found} {position} {anchor_name}. Chain: {_chain_list(controller)}"
+        f"Inserted {found} {position} {anchor_name}. Chain: {_chain_list(controller)}. "
+        f"{walk}."
     )
 
 
