@@ -573,7 +573,8 @@ def get_bitwig_tools() -> List[Tool]:
                 "Activate a track, including one hidden because it is deactivated."
                 " Brings Bitwig to the front (macOS only), so Bitwig must be "
                 "a window on the same desktop as Claude, not in a full-screen space. "
-                "The result can't be confirmed yet."
+                "Bitwig's report confirms the change; if it doesn't, the reply says so "
+                "and nothing is resent."
             ),
             inputSchema={
                 "type": "object",
@@ -595,7 +596,8 @@ def get_bitwig_tools() -> List[Tool]:
                 "Deactivate a track, including one hidden because it is deactivated."
                 " Disarms it first. Brings Bitwig to the front (macOS only), so Bitwig must be "
                 "a window on the same desktop as Claude, not in a full-screen space. "
-                "The result can't be confirmed yet."
+                "Bitwig's report confirms the change; if it doesn't, the reply says so "
+                "and nothing is resent."
             ),
             inputSchema={
                 "type": "object",
@@ -2143,12 +2145,17 @@ async def _set_track_active(
     arguments: Dict[str, Any],
     active: bool,
     show_hidden: bool = True,
+    confirm: bool = False,
 ) -> str:
     """Activate or deactivate a track through Bitwig's own actions.
 
     Bitwig ignores these actions unless it is the frontmost app, and hidden
     (deactivated) tracks can't be selected, so they are shown for the duration.
     Pass show_hidden=False to leave the show/hide toggle alone.
+
+    With confirm=True, nothing is sent if the cache already shows the wanted state,
+    and the reply says whether Bitwig pushed the new state. The action is never
+    resent: a retry could undo it. Without it, the reply only says the action was sent.
     """
     track_index = arguments.get("track_index")
 
@@ -2176,6 +2183,14 @@ async def _set_track_active(
         )
 
     verb = "Activate" if active else "Deactivate"
+    address = f"/track/{track_index}/activated"
+    if confirm:
+        await _ensure_received(controller, address)
+        if _is_flag(active)(get(address)):
+            state = "activated" if active else "deactivated"
+            return f"Track {track_index} is already {state}"
+
+    confirmed = False
     async with _action_lock:
         # Nothing is sent unless Bitwig is in front, so the toggle stays in step
         await bring_bitwig_to_front(verb)
@@ -2216,6 +2231,9 @@ async def _set_track_active(
             controller.client.run_action(_FOCUS_TRACK_HEADERS_SLOT)
             await asyncio.sleep(settings.focus_track_header_delay)
             controller.client.run_action(action_slot)
+            if confirm:
+                # Bitwig pushes the new state; the action is not sent again if it doesn't
+                confirmed = await _confirm_active(controller, track_index, active)
         finally:
             # Bitwig can drop an action sent right after the previous one
             try:
@@ -2224,10 +2242,17 @@ async def _set_track_active(
                 if show_hidden:
                     controller.client.run_action(_TOGGLE_DEACTIVATED_TRACKS_SLOT)
 
-    return (
-        f'{verb} sent to track {track_index} ("{track_name}"). '
-        "list_tracks shows whether Bitwig reports the track active."
-    )
+    if not confirm:
+        return (
+            f'{verb} sent to track {track_index} ("{track_name}"). '
+            "list_tracks shows whether Bitwig reports the track active."
+        )
+    label = f'Track {track_index} "{track_name}"'
+    if not confirmed:
+        return f"{label}: {verb.lower()} sent, not confirmed, check in Bitwig"
+    if active:
+        return f"{label} activated"
+    return f"{label} deactivated (and disarmed)"
 
 
 async def _wait_for_first_track(controller: BitwigOSCController) -> bool:
@@ -2424,11 +2449,14 @@ async def _apply_send(
     return f"{fx_name} {format_db(expected)} dB", []
 
 
-async def _confirm_active(controller: BitwigOSCController, track_index: int) -> bool:
+async def _confirm_active(
+    controller: BitwigOSCController, track_index: int, active: bool = True
+) -> bool:
+    """Wait for Bitwig to push whether the track is active (or, if not, inactive)."""
     return await _wait_for_value(
         controller,
         f"/track/{track_index}/activated",
-        bool,
+        _is_flag(active),
         _ACTIVATE_CONFIRM_TIMEOUT,
     )
 
@@ -4199,7 +4227,7 @@ async def _execute_tool(
 
         elif name in ("activate_track", "deactivate_track"):
             text = await _set_track_active(
-                controller, arguments, active=name == "activate_track"
+                controller, arguments, active=name == "activate_track", confirm=True
             )
             return [TextContent(type="text", text=text)]
 
