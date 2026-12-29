@@ -5,6 +5,7 @@ This module provides MCP tools for controlling Bitwig Studio.
 """
 
 import asyncio
+import difflib
 import logging
 import math
 import os
@@ -1177,6 +1178,61 @@ def get_bitwig_tools() -> List[Tool]:
                         "default": 0,
                     },
                 },
+            },
+        ),
+        Tool(
+            name="insert_device",
+            description=(
+                "Insert a device by name after the track's last device, or after "
+                "after_device. On a track with no devices, adds an EQ+ to give the browser "
+                "something to insert after, then removes it. Walks Bitwig's device browser "
+                "one result at a time, so a long list takes several seconds."
+            ),
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "name": {
+                        "type": "string",
+                        "description": (
+                            "Device name as Bitwig lists it, e.g. 'Compressor' or "
+                            "'FX Layer'. Exact match first, then case-insensitive, then "
+                            "a prefix only one device has."
+                        ),
+                    },
+                    "position": {
+                        "type": "string",
+                        "enum": ["after", "before"],
+                        "description": "Insert after or before the anchor. Default: after.",
+                    },
+                    "after_device": {
+                        "type": "string",
+                        "description": (
+                            "Name of the device on the track to insert relative to. "
+                            "Default: the last device in the chain."
+                        ),
+                    },
+                },
+                "required": ["name"],
+            },
+        ),
+        Tool(
+            name="load_preset",
+            description=(
+                "Load a preset by name onto the selected device, through Bitwig's preset "
+                "browser. Bitwig does not report preset names, so the reply gives the "
+                "parameter values to check."
+            ),
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "name": {
+                        "type": "string",
+                        "description": (
+                            "Preset name as Bitwig lists it. Same matching as insert_device."
+                        ),
+                    },
+                },
+                "required": ["name"],
             },
         ),
     ]
@@ -3189,6 +3245,288 @@ async def _page_device_bank(controller: BitwigOSCController, direction: str) -> 
     return f"Devices: {_chain_list(controller)}"
 
 
+# ---- insert_device and load_preset
+#
+# Both walk the browser one result at a time, reading the names Bitwig pushes for
+# each page, and commit the one they find. A walk is the only way to tell a unique
+# prefix from an ambiguous one, so a prefix match walks back to the result.
+
+_MAX_BROWSER_STEPS = 2000  # A bound on the walk, far above any browser's results
+_EQ_ANCHOR = "EQ+"  # Added to give a track with no devices something to insert after
+
+
+def _results(
+    controller: BitwigOSCController,
+) -> tuple[Optional[int], tuple[Optional[str], ...]]:
+    """The selected result's slot on the current page, and the name in each slot."""
+    get = controller.server.get_message
+    names = tuple(
+        get(f"/browser/result/{i}/name") if get(f"/browser/result/{i}/exists") else None
+        for i in range(1, 17)
+    )
+    selected = next(
+        (i for i in range(1, 17) if get(f"/browser/result/{i}/isSelected")), None
+    )
+    return selected, names
+
+
+def _selected_name(controller: BitwigOSCController) -> Optional[str]:
+    selected, names = _results(controller)
+    return names[selected - 1] if selected else None
+
+
+async def _step_result(controller: BitwigOSCController, direction: str) -> bool:
+    """Move the browser selection one result and wait for the page to arrive.
+
+    Returns False if nothing changed, which is the end of the list in that direction.
+    """
+    before = _results(controller)
+    controller.client.navigate_browser_result(direction)
+    changed = await _wait_until(
+        controller, lambda: _results(controller) != before, _PUSH_TIMEOUT
+    )
+    if changed:
+        await _await_quiet(controller)
+    return changed
+
+
+async def _cancel_browser(controller: BitwigOSCController) -> None:
+    await _set_browser(controller, False, controller.client.cancel_browser)
+
+
+async def _open_for_walk(
+    controller: BitwigOSCController, send: Callable[[], None]
+) -> Optional[str]:
+    """Open the browser to walk it, or say why it can't be opened."""
+    await _ensure_received(controller, "/browser/isActive")
+    if controller.server.get_message("/browser/isActive"):
+        return "The browser is already open, so nothing was sent. Use cancel_browser first."
+    if not await _set_browser(controller, True, send):
+        return _unconfirmed_browser_text("open")
+    await _seed_browser_once(controller)
+    return None
+
+
+async def _walk_back(
+    controller: BitwigOSCController, steps: int, expected: str
+) -> bool:
+    for _ in range(steps):
+        if not await _step_result(controller, "-"):
+            return False
+    return (_selected_name(controller) or "").strip() == expected
+
+
+async def _find_browser_result(
+    controller: BitwigOSCController, wanted: str, what: str
+) -> Optional[str]:
+    """Select the browser result named `wanted`, walking the list from the top.
+
+    Returns None once the result is selected. Otherwise the browser has been
+    cancelled, and the string says why nothing was changed.
+
+    Matching takes an exact name first, then a name equal but for case, then a
+    prefix that only one result has. An exact match stops the walk; the others walk
+    to the end, and then back to the chosen result.
+    """
+    seen: list[str] = []
+    case_match: Optional[int] = None
+    prefixes: list[int] = []
+    lowered = wanted.lower()
+    for _ in range(_MAX_BROWSER_STEPS):
+        if not await _step_result(controller, "+"):
+            break
+        raw = _selected_name(controller)
+        if raw is None:
+            break
+        name = raw.strip()
+        position = len(seen)
+        seen.append(name)
+        if name == wanted:
+            return None
+        if name.lower() == lowered:
+            if case_match is None:
+                case_match = position
+        elif name.lower().startswith(lowered):
+            prefixes.append(position)
+
+    if not seen:
+        await _cancel_browser(controller)
+        return f'Nothing was changed: Bitwig listed no {what}s, so "{wanted}" was not found.'
+    if case_match is not None:
+        target = case_match
+    elif len(prefixes) == 1:
+        target = prefixes[0]
+    else:
+        await _cancel_browser(controller)
+        if prefixes:
+            listed = ", ".join(seen[p] for p in prefixes)
+            return (
+                f'Nothing was changed: "{wanted}" matches more than one {what}: '
+                f"{listed}. Use the full name."
+            )
+        closest = difflib.get_close_matches(wanted, seen, n=3, cutoff=0.0)
+        return (
+            f'Nothing was changed: no {what} named "{wanted}". '
+            f"Closest: {', '.join(closest)}."
+        )
+    if not await _walk_back(controller, len(seen) - 1 - target, seen[target]):
+        await _cancel_browser(controller)
+        return (
+            f'Nothing was changed: could not select "{seen[target]}" again. '
+            "Check get_browser_state before retrying."
+        )
+    return None
+
+
+def _pick_anchor(
+    chain: List[tuple[int, Any, bool, bool]], after_device: Optional[str]
+) -> tuple[int, str] | str:
+    """The (slot, name) to insert relative to, or the reason there isn't one."""
+    if not chain:
+        return "The track has no devices to insert relative to."
+    if after_device is None:
+        slot, device, _, _ = chain[-1]
+        return slot, str(device)
+    wanted = after_device.lower()
+    matches = [
+        (slot, str(device))
+        for slot, device, _, _ in chain
+        if str(device).strip().lower() == wanted
+    ]
+    listed = ", ".join(f"{slot} {device}" for slot, device, _, _ in chain)
+    if not matches:
+        return f'No device named "{after_device}" on this track. Devices: {listed}.'
+    if len(matches) > 1:
+        return f'"{after_device}" matches {len(matches)} devices. Devices: {listed}.'
+    return matches[0]
+
+
+async def _add_anchor(controller: BitwigOSCController) -> Optional[str]:
+    """Add the EQ that gives an empty track a device, or say why it wasn't added."""
+    controller.client.add_eq()
+    timeout = get_settings().confirm_timeout
+    if not await _wait_until(controller, lambda: bool(_siblings(controller)), timeout):
+        return (
+            f"Nothing was inserted: the {_EQ_ANCHOR} that gives an empty track a device "
+            f"was not confirmed within {timeout:g}s. It may still be added, so check "
+            "list_device_chain before retrying."
+        )
+    await _await_quiet(controller)
+    return None
+
+
+async def _insert_after(
+    controller: BitwigOSCController,
+    name: str,
+    position: str,
+    slot: int,
+    anchor_name: str,
+) -> tuple[bool, str]:
+    """Select the anchor, walk the device browser to `name`, and commit it.
+
+    Returns whether the device was committed, and the reply.
+    """
+    if _device_key(controller) != (anchor_name, slot):
+        await _select_device_sibling(controller, slot)
+        if _device_key(controller) != (anchor_name, slot):
+            return False, (
+                f"Nothing was inserted: {anchor_name} could not be selected to insert "
+                "relative to. Check get_selected_device before retrying."
+            )
+    before = _chain_snapshot(controller)
+    failure = await _open_for_walk(
+        controller, lambda: controller.client.browse_for_device(position)
+    )
+    if failure:
+        return False, failure
+    missing = await _find_browser_result(controller, name, "device")
+    if missing:
+        return False, missing
+    # The walk may have matched a prefix, so name what is actually selected
+    found = (_selected_name(controller) or name).strip()
+    controller.client.commit_browser_selection()
+    timeout = get_settings().confirm_timeout
+    if not await _wait_until(
+        controller, lambda: _chain_snapshot(controller) != before, timeout
+    ):
+        return False, (
+            f"Inserting {name} not confirmed within {timeout:g}s. It may still take "
+            "effect, so check list_device_chain before retrying. It was not sent again."
+        )
+    await _await_quiet(controller)
+    return True, (
+        f"Inserted {found} {position} {anchor_name}. Chain: {_chain_list(controller)}"
+    )
+
+
+async def _insert_device(
+    controller: BitwigOSCController,
+    name: str,
+    position: str,
+    after_device: Optional[str],
+) -> str:
+    await _ensure_received(controller, "/track/selected/name")
+    if not controller.server.get_message("/track/selected/name"):
+        return (
+            "No track is selected, so there is nowhere to insert. "
+            "Call select_track first."
+        )
+    await _ensure_received(controller, "/device/exists")
+    chain = _siblings(controller)
+    added = not chain
+    if added:
+        failure = await _add_anchor(controller)
+        if failure:
+            return failure
+        chain = _siblings(controller)
+    anchor = _pick_anchor(chain, None if added else after_device)
+    if isinstance(anchor, str):
+        return f"Nothing was inserted. {anchor}"
+    slot, anchor_name = anchor
+
+    committed, text = await _insert_after(controller, name, position, slot, anchor_name)
+    if not added:
+        return text
+    # The EQ was only there for the browser to work from, so it goes. Inserting
+    # before it moves it down one slot.
+    anchor_slot = slot + 1 if committed and position == "before" else slot
+    if _device_key(controller) != (anchor_name, anchor_slot):
+        await _select_device_sibling(controller, anchor_slot)
+    removed = await _remove_device(controller, anchor_name)
+    return f"{text}\n{removed}"
+
+
+async def _load_preset(controller: BitwigOSCController, name: str) -> str:
+    missing = await _no_device(controller)
+    if missing:
+        return missing
+    device = controller.server.get_message("/device/name")
+    failure = await _open_for_walk(controller, controller.client.browse_for_preset)
+    if failure:
+        return failure
+    missing = await _find_browser_result(controller, name, "preset")
+    if missing:
+        return missing
+    found = (_selected_name(controller) or name).strip()
+    controller.client.commit_browser_selection()
+    await _await_quiet(controller)
+    return (
+        f"Loaded {found} onto {device}. Bitwig does not report the preset's name, so "
+        f"check the parameters: {_parameter_text(controller)}"
+    )
+
+
+def _parameter_text(controller: BitwigOSCController) -> str:
+    """The parameters on the current page, as "slot name = value" pairs."""
+    get = controller.server.get_message
+    listed = [
+        f"{i} {get(f'/device/param/{i}/name')} = {get(f'/device/param/{i}/valueStr')}"
+        for i in range(1, 9)
+        if get(f"/device/param/{i}/exists")
+    ]
+    return "; ".join(listed) or "none reported"
+
+
 async def execute_tool(
     controller: BitwigOSCController, name: str, arguments: Dict[str, Any]
 ) -> List[TextContent]:
@@ -4102,6 +4440,41 @@ async def _execute_tool(
                     type="text", text="Preset browser workflow completed successfully"
                 )
             ]
+
+        elif name == "insert_device":
+            device = arguments.get("name")
+            if device is None:
+                raise ValueError("Missing required argument: name")
+            if not isinstance(device, str) or not device.strip():
+                raise ValueError("Invalid name: must be a non-empty string")
+
+            position = arguments.get("position", "after")
+            if position not in ["after", "before"]:
+                raise ValueError("Invalid position: must be 'after' or 'before'")
+
+            after_device = arguments.get("after_device")
+            if after_device is not None and (
+                not isinstance(after_device, str) or not after_device.strip()
+            ):
+                raise ValueError("Invalid after_device: must be a non-empty string")
+
+            text = await _insert_device(
+                controller,
+                device.strip(),
+                position,
+                after_device.strip() if after_device is not None else None,
+            )
+            return [TextContent(type="text", text=text)]
+
+        elif name == "load_preset":
+            preset = arguments.get("name")
+            if preset is None:
+                raise ValueError("Missing required argument: name")
+            if not isinstance(preset, str) or not preset.strip():
+                raise ValueError("Invalid name: must be a non-empty string")
+
+            text = await _load_preset(controller, preset.strip())
+            return [TextContent(type="text", text=text)]
 
         # Device browser index tools
         elif name == "search_device_browser":

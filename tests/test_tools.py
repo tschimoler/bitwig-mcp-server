@@ -71,6 +71,8 @@ def test_get_bitwig_tools():
         "reset_device_parameter",
         "next_device_page",
         "previous_device_page",
+        "insert_device",
+        "load_preset",
         # Recipes
         "list_recipes",
         "apply_recipe",
