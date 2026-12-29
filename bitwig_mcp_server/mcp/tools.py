@@ -2801,6 +2801,19 @@ async def _set_device_parameter(
     return f"{name} = {shown} (raw {_raw(get(f'{prefix}/value'))})"
 
 
+def _chain_fits_one_page(controller: BitwigOSCController) -> bool:
+    """True when sibling slot 8 is empty, so the bank page holds the whole chain.
+
+    Only then is a selected slot 1 the first device. An unreported slot 8 counts as
+    empty once slot 1 is reported. Bank pages aren't tracked, so this is a heuristic:
+    a partly filled later page also has an empty slot 8.
+    """
+    get = controller.server.get_message
+    if get("/device/sibling/1/exists") is None:
+        return False
+    return get("/device/sibling/8/exists") in (0, False, None)
+
+
 async def _navigate_device(controller: BitwigOSCController, direction: str) -> str:
     missing = await _no_selection_but_chain(controller)
     if missing:
@@ -2817,6 +2830,8 @@ async def _navigate_device(controller: BitwigOSCController, direction: str) -> s
         in (0, False)
     ):
         return f"Already at the last device: {name}"
+    if direction == "previous" and slot == 1 and _chain_fits_one_page(controller):
+        return f"Already at the first device: {name}"
 
     controller.client.navigate_device(direction)
     timeout = get_settings().confirm_timeout
@@ -2917,6 +2932,11 @@ async def _toggle_device_window(controller: BitwigOSCController) -> str:
     )
 
 
+# A real layer entry answers almost at once, so a short wait is enough to tell an
+# empty layer (where the cursor stays put) from a slow one.
+_LAYER_ENTER_TIMEOUT = 3.0
+
+
 async def _enter_device_layer(controller: BitwigOSCController, layer_index: int) -> str:
     missing = await _no_device(controller)
     if missing:
@@ -2934,7 +2954,7 @@ async def _enter_device_layer(controller: BitwigOSCController, layer_index: int)
     before = _device_key(controller)
     was_selected = bool(get(f"{prefix}/selected"))
     controller.client.enter_device_layer(layer_index)
-    timeout = get_settings().confirm_timeout
+    timeout = _LAYER_ENTER_TIMEOUT
 
     def entered() -> bool:
         if _device_key(controller) != before:
@@ -2943,8 +2963,8 @@ async def _enter_device_layer(controller: BitwigOSCController, layer_index: int)
 
     if not await _wait_until(controller, entered, timeout):
         return (
-            f"Layer {layer_index} of {parent} not confirmed within {timeout:g}s: the "
-            f"cursor is still on {before[0]}. Check list_device_chain before retrying."
+            f"The cursor stayed on {parent}: layer {layer_index} is probably empty. "
+            "Devices can't be inserted into an empty layer yet."
         )
     await _await_quiet(controller)
     name = get("/device/name")

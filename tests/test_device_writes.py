@@ -219,11 +219,72 @@ async def test_next_selects_the_pushed_device():
 async def test_navigate_without_pushed_change_is_not_confirmed():
     bitwig = _Bitwig(_chain_state())
 
+    text = await _call(bitwig, "navigate_device", {"direction": "next"})
+
+    bitwig.controller.client.navigate_device.assert_called_once_with("next")
+    assert "not confirmed" in text
+    assert "still on Channel Filter" in text
+
+
+def _full_page_state():
+    """Eight devices D1..D8 on one bank page, with D8 selected."""
+    state = _chain_state() | {"/device/name": "D8"}
+    for slot in range(1, 9):
+        state |= _sibling(slot, f"D{slot}", selected=int(slot == 8))
+    return state
+
+
+@pytest.mark.asyncio
+async def test_previous_on_first_device_of_short_chain_sends_nothing():
+    """Slot 1 with sibling slot 8 empty: the chain fits one page, so this is the first."""
+    bitwig = _Bitwig(_chain_state())
+
+    text = await _call(bitwig, "navigate_device", {"direction": "previous"})
+
+    assert text == "Already at the first device: Channel Filter"
+    bitwig.controller.client.navigate_device.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_previous_on_slot_one_with_slot_eight_present_is_sent():
+    """Slot 8 is filled, so there may be earlier pages: send and wait, no refusal."""
+    state = _chain_state() | _sibling(8, "Last")
+    for slot in range(4, 8):
+        state |= _sibling(slot)  # the bank page reports every slot, filled or not
+    bitwig = _Bitwig(state)
+    bitwig.pushes_on(
+        "navigate_device",
+        [
+            ("/device/name", "Last"),
+            ("/device/sibling/1/selected", 0),
+            ("/device/sibling/8/name", "Last"),
+            ("/device/sibling/8/selected", 1),
+        ],
+    )
+
     text = await _call(bitwig, "navigate_device", {"direction": "previous"})
 
     bitwig.controller.client.navigate_device.assert_called_once_with("previous")
-    assert "not confirmed" in text
-    assert "still on Channel Filter" in text
+    assert text == "Selected Last (slot 8)"
+
+
+@pytest.mark.asyncio
+async def test_next_on_last_device_of_full_page_is_not_refused():
+    """Slot 8 is never judged as the last device, since more pages may follow."""
+    bitwig = _Bitwig(_full_page_state())
+    bitwig.pushes_on(
+        "navigate_device",
+        [
+            ("/device/name", "D1"),
+            ("/device/sibling/1/selected", 1),
+            ("/device/sibling/8/selected", 0),
+        ],
+    )
+
+    text = await _call(bitwig, "navigate_device", {"direction": "next"})
+
+    bitwig.controller.client.navigate_device.assert_called_once_with("next")
+    assert text == "Selected D1 (slot 1)"
 
 
 @pytest.mark.asyncio
@@ -417,7 +478,11 @@ async def test_enter_layer_without_pushed_change_is_not_confirmed():
 
     text = await _call(bitwig, "enter_device_layer", {"layer_index": 1})
 
-    assert "Layer 1 of FX Layer not confirmed" in text
+    assert text == (
+        "The cursor stayed on FX Layer: layer 1 is probably empty. "
+        "Devices can't be inserted into an empty layer yet."
+    )
+    assert bitwig.controller.server.wait_until.call_args.args[1] == 3.0
 
 
 @pytest.mark.asyncio
