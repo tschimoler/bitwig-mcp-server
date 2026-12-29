@@ -541,6 +541,14 @@ def _read_tracks_resource(
         return "No tracks found"
 
 
+def track_list_stale(controller: BitwigOSCController) -> bool:
+    """Whether the track names by index may be out of date after a track change.
+
+    `is True`: a mock or unset server reports a non-bool, which is not stale.
+    """
+    return controller.server.is_track_list_stale() is True
+
+
 def _read_track_resource(controller: BitwigOSCController, track_index: int) -> str:
     """Read specific track resource
 
@@ -563,6 +571,8 @@ def _read_track_resource(controller: BitwigOSCController, track_index: int) -> s
         f"Index: {track_index}",
         f"Active: {_active_text(controller, track_index)}",
     ]
+    if track_list_stale(controller):
+        result.append("Note: track list may have shifted, check in Bitwig")
 
     # Additional track properties
     properties = {
