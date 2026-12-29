@@ -1433,15 +1433,15 @@ async def _delete_track(
     if track_list_stale(controller):
         return f"Nothing deleted: {_STALE_NOTE}. Track indexes may have moved."
 
-    address = f"/track/{track_index}/name"
-    await _ensure_received(controller, address)
-    cached = controller.server.get_message(address)
+    cached, matches = await _name_at(
+        controller, f"/track/{track_index}/name", expected_name
+    )
     if cached is None:
         return (
             f"Nothing deleted: Track {track_index}'s name hasn't arrived from Bitwig. "
             "Check the track list, then try again."
         )
-    if _plain_name(cached) != _plain_name(expected_name):
+    if not matches:
         return f'Track {track_index} is "{cached}", not "{expected_name}". Nothing deleted.'
 
     controller.client.delete_track(track_index)
@@ -2482,6 +2482,21 @@ def _plain_name(name: Any) -> str:
     return str(name).translate(_NAME_CHARS).strip()
 
 
+async def _name_at(
+    controller: BitwigOSCController, address: str, expected_name: str
+) -> tuple[Any, bool]:
+    """The cached name at `address`, and whether it is `expected_name`.
+
+    Seeds the cache first if the name never arrived. The comparison ignores dash and
+    quote differences, so a guard on a name never refuses over those alone.
+    """
+    await _ensure_received(controller, address)
+    current = controller.server.get_message(address)
+    return current, current is not None and (
+        _plain_name(current) == _plain_name(expected_name)
+    )
+
+
 async def _rename_applied(
     controller: BitwigOSCController, applied: "_AppliedTrack", label: str
 ) -> None:
@@ -3142,9 +3157,8 @@ async def _remove_device(controller: BitwigOSCController, expected_name: str) ->
     missing = await _no_device(controller)
     if missing:
         return missing
-    await _ensure_received(controller, "/device/name")
-    current = controller.server.get_message("/device/name")
-    if current is None or _plain_name(current) != _plain_name(expected_name):
+    current, matches = await _name_at(controller, "/device/name", expected_name)
+    if not matches:
         return (
             f'Not removed: the selected device is "{current}", not "{expected_name}". '
             "Check get_selected_device before retrying."
