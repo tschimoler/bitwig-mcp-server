@@ -84,6 +84,41 @@ class TestBitwigOSCClient(unittest.TestCase):
         self.client.toggle_device_window()
         self.client.client.send_message.assert_called_with("/device/window", None)
 
+        # Device chain editing (PRU-52)
+        self.client.remove_device()
+        self.client.client.send_message.assert_called_with("/device/remove", None)
+
+        self.client.duplicate_device()
+        self.client.client.send_message.assert_called_with("/device/duplicate", None)
+
+        self.client.select_device_page(2)
+        self.client.client.send_message.assert_called_with("/device/page/2/selected", 1)
+        with pytest.raises(InvalidParameterError):
+            self.client.select_device_page(9)
+
+        self.client.page_device_parameter_bank("next")
+        self.client.client.send_message.assert_called_with(
+            "/device/param/bank/page/+", None
+        )
+        self.client.page_device_parameter_bank("previous")
+        self.client.client.send_message.assert_called_with(
+            "/device/param/bank/page/-", None
+        )
+
+        self.client.page_device_bank("next")
+        self.client.client.send_message.assert_called_with("/device/bank/page/+", None)
+        self.client.page_device_bank("previous")
+        self.client.client.send_message.assert_called_with("/device/bank/page/-", None)
+        with pytest.raises(InvalidParameterError):
+            self.client.page_device_bank("sideways")
+
+        self.client.reset_device_parameter(3)
+        self.client.client.send_message.assert_called_with(
+            "/device/param/3/reset", None
+        )
+        with pytest.raises(InvalidParameterError):
+            self.client.reset_device_parameter(0)
+
         self.client.play()
         self.client.client.send_message.assert_called_with("/play", None)
 

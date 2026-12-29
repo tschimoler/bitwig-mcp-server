@@ -919,6 +919,84 @@ def get_bitwig_tools() -> List[Tool]:
                 "properties": {},
             },
         ),
+        Tool(
+            name="remove_device",
+            description=(
+                "Remove the selected device from its chain. Give the name you expect it to "
+                "have: nothing is removed if the selected device has a different name. "
+                "Not undone by this tool (use Bitwig's undo)."
+            ),
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "expected_name": {
+                        "type": "string",
+                        "description": 'The selected device\'s name, e.g. "Compressor"',
+                    }
+                },
+                "required": ["expected_name"],
+            },
+        ),
+        Tool(
+            name="duplicate_device",
+            description="Duplicate the selected device. The copy is placed after it and marked in the reply.",
+            inputSchema={
+                "type": "object",
+                "properties": {},
+            },
+        ),
+        Tool(
+            name="select_parameter_page",
+            description=(
+                'Select a parameter page of the selected device, by name (e.g. "Comp" or '
+                '"9-16") or by its slot number 1-8 in the current page bank. A name is '
+                "searched for by paging the bank. Replies with the page's parameters."
+            ),
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "page": {
+                        "type": ["string", "integer"],
+                        "description": "Page name, or slot number 1-8 in the current bank",
+                    }
+                },
+                "required": ["page"],
+            },
+        ),
+        Tool(
+            name="reset_device_parameter",
+            description=(
+                "Reset a parameter of the selected device to Bitwig's own default for "
+                "that parameter (what double-clicking its knob gives), not the values the "
+                "device had when inserted."
+            ),
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "param_index": {
+                        "type": "integer",
+                        "description": "Parameter index on the current page (1-8)",
+                    }
+                },
+                "required": ["param_index"],
+            },
+        ),
+        Tool(
+            name="next_device_page",
+            description="Show the next page of devices in the selected track's chain (8 at a time)",
+            inputSchema={
+                "type": "object",
+                "properties": {},
+            },
+        ),
+        Tool(
+            name="previous_device_page",
+            description="Show the previous page of devices in the selected track's chain (8 at a time)",
+            inputSchema={
+                "type": "object",
+                "properties": {},
+            },
+        ),
         # Browser tools
         Tool(
             name="browse_insert_device",
@@ -2644,9 +2722,31 @@ async def _no_device(controller: BitwigOSCController) -> Optional[str]:
     return _no_device_text(controller)
 
 
-def _chain_list(controller: BitwigOSCController) -> str:
+async def _no_selection_but_chain(controller: BitwigOSCController) -> Optional[str]:
+    """Like _no_device, but nothing selected on a track with devices is not refused.
+
+    After a removal Bitwig may leave nothing selected while the chain still has
+    devices; these tools can select one of them again.
+    """
+    await _ensure_received(controller, "/device/exists")
+    if controller.server.get_message("/device/exists") or _siblings(controller):
+        return None
+    return _no_device_text(controller)
+
+
+def _chain_snapshot(controller: BitwigOSCController) -> List[tuple[int, Any]]:
+    """The (slot, name) pairs in the device bank page, to see a chain change."""
+    return [(slot, name) for slot, name, _, _ in _siblings(controller)]
+
+
+def _chain_list(
+    controller: BitwigOSCController, copy_slot: Optional[int] = None
+) -> str:
     """The devices beside the cursor, as "slot name" pairs."""
-    listed = ", ".join(f"{slot} {name}" for slot, name, _, _ in _siblings(controller))
+    listed = ", ".join(
+        f"{slot} {name}" + (" (copy)" if slot == copy_slot else "")
+        for slot, name, _, _ in _siblings(controller)
+    )
     return listed or "none"
 
 
@@ -2679,13 +2779,8 @@ async def _set_device_parameter(
     prefix = f"/device/param/{param_index}"
     await _ensure_received(controller, f"{prefix}/exists")
     get = controller.server.get_message
-    device = get("/device/name")
     if not get(f"{prefix}/exists"):
-        page = get("/device/page/selected/name")
-        return (
-            f'{device} has no parameter {param_index} on page "{page}". '
-            f"Parameters: {_numbered(controller, '/device/param', 'parameters')}."
-        )
+        return _missing_parameter_text(controller, param_index)
 
     name = get(f"{prefix}/name")
     confirmed = await _write(
@@ -2707,7 +2802,7 @@ async def _set_device_parameter(
 
 
 async def _navigate_device(controller: BitwigOSCController, direction: str) -> str:
-    missing = await _no_device(controller)
+    missing = await _no_selection_but_chain(controller)
     if missing:
         return missing
     before = _device_key(controller)
@@ -2746,7 +2841,7 @@ async def _navigate_device(controller: BitwigOSCController, direction: str) -> s
 async def _select_device_sibling(
     controller: BitwigOSCController, sibling_index: int
 ) -> str:
-    missing = await _no_device(controller)
+    missing = await _no_selection_but_chain(controller)
     if missing:
         return missing
     prefix = f"/device/sibling/{sibling_index}"
@@ -2877,6 +2972,221 @@ async def _exit_device_layer(controller: BitwigOSCController) -> str:
         )
     await _await_quiet(controller)
     return f"Exited to {_device_key(controller)[0]}"
+
+
+def _missing_parameter_text(controller: BitwigOSCController, param_index: int) -> str:
+    """The reply for a parameter slot with nothing in it on the current page."""
+    get = controller.server.get_message
+    page = get("/device/page/selected/name")
+    return (
+        f'{get("/device/name")} has no parameter {param_index} on page "{page}". '
+        f"Parameters: {_numbered(controller, '/device/param', 'parameters')}."
+    )
+
+
+def _moved(before: Any) -> Callable[[Any], bool]:
+    """A value that differs from `before` by more than the parameter tolerance."""
+    return lambda v: v is not None and (before is None or not _near(before)(v))
+
+
+async def _remove_device(controller: BitwigOSCController, expected_name: str) -> str:
+    missing = await _no_device(controller)
+    if missing:
+        return missing
+    await _ensure_received(controller, "/device/name")
+    current = controller.server.get_message("/device/name")
+    if current is None or _plain_name(current) != _plain_name(expected_name):
+        return (
+            f'Not removed: the selected device is "{current}", not "{expected_name}". '
+            "Check get_selected_device before retrying."
+        )
+
+    siblings = _siblings(controller)
+    before = [(slot, name) for slot, name, _, _ in siblings]
+    removed_at = next(
+        (i for i, (_, n, _, sel) in enumerate(siblings) if sel and n == current),
+        next((i for i, (_, n, _, _) in enumerate(siblings) if n == current), 0),
+    )
+    controller.client.remove_device()
+    timeout = get_settings().confirm_timeout
+    if not await _wait_until(
+        controller, lambda: _chain_snapshot(controller) != before, timeout
+    ):
+        return (
+            f"Removing {current} not confirmed within {timeout:g}s. It may still take "
+            "effect, so check list_device_chain before retrying. It was not sent again."
+        )
+    await _await_quiet(controller)
+
+    # Bitwig leaves nothing selected after a removal. Select the device before the
+    # removed one, or the one that moved into its place if it was the first.
+    remaining = _siblings(controller)
+    if not remaining:
+        return f"Removed {current}. The track has no devices left."
+    neighbour = remaining[removed_at - 1] if removed_at > 0 else remaining[0]
+    slot, target, _, _ = neighbour
+    chain = _chain_list(controller)
+    key = (target, slot)
+    if _device_key(controller) != key:
+        controller.client.select_device_sibling(slot)
+        if not await _wait_until(
+            controller, lambda: _device_key(controller) == key, timeout
+        ):
+            return (
+                f"Removed {current}. Chain: {chain}. Selecting {target} (slot {slot}) "
+                f"not confirmed within {timeout:g}s. It was not sent again; check "
+                "get_selected_device."
+            )
+        await _await_quiet(controller)
+    return f"Removed {current}. Chain: {chain}. Selected {target} (slot {slot})"
+
+
+async def _duplicate_device(controller: BitwigOSCController) -> str:
+    missing = await _no_device(controller)
+    if missing:
+        return missing
+    name = controller.server.get_message("/device/name")
+    before = _chain_snapshot(controller)
+    controller.client.duplicate_device()
+    timeout = get_settings().confirm_timeout
+    if not await _wait_until(
+        controller, lambda: _chain_snapshot(controller) != before, timeout
+    ):
+        return (
+            f"Duplicating {name} not confirmed within {timeout:g}s. It may still take "
+            "effect, so check list_device_chain before retrying. It was not sent again."
+        )
+    await _await_quiet(controller)
+    # The copy is the first slot where the chain now differs from before. With two
+    # identical neighbours the mark can land on the other one.
+    after = _chain_snapshot(controller)
+    copy_slot = next(
+        (
+            slot
+            for i, (slot, copied) in enumerate(after)
+            if i >= len(before) or copied != before[i][1]
+        ),
+        None,
+    )
+    return f"Duplicated {name}. Chain: {_chain_list(controller, copy_slot)}"
+
+
+def _visible_pages(controller: BitwigOSCController) -> List[tuple[int, str]]:
+    """The parameter pages in the current bank, as (slot, name) for slots 1-8."""
+    get = controller.server.get_message
+    return [
+        (i, str(get(f"/device/page/{i}/name")))
+        for i in range(1, 9)
+        if get(f"/device/page/{i}/exists")
+    ]
+
+
+def _page_names(controller: BitwigOSCController) -> tuple[str, ...]:
+    return tuple(name for _, name in _visible_pages(controller))
+
+
+async def _select_parameter_page(controller: BitwigOSCController, page: Any) -> str:
+    missing = await _no_device(controller)
+    if missing:
+        return missing
+    await _ensure_received(controller, "/device/page/1/exists")
+    timeout = get_settings().confirm_timeout
+
+    # A slot number selects from the current bank. A name may need the bank paged.
+    seen: List[tuple[str, ...]] = []
+    while True:
+        pages = _visible_pages(controller)
+        if isinstance(page, int):
+            slot = page if any(s == page for s, _ in pages) else None
+        else:
+            wanted = _plain_name(page).lower()
+            slot = next((s for s, n in pages if _plain_name(n).lower() == wanted), None)
+        if slot is not None:
+            break
+
+        names = _page_names(controller)
+        if isinstance(page, int) or names in seen or len(seen) >= 16:
+            shown = ", ".join(n for _, n in pages) or "none"
+            return f'No parameter page "{page}". Pages in this bank: {shown}.'
+        seen.append(names)
+        controller.client.page_device_parameter_bank("next")
+        if not await _wait_until(
+            controller, lambda: _page_names(controller) != names, timeout
+        ):
+            return (
+                f'No parameter page "{page}" found, and the next pages were not sent '
+                f"within {timeout:g}s. Check get_selected_device before retrying."
+            )
+
+    name = dict(_visible_pages(controller))[slot]
+    confirmed = await _write(
+        controller,
+        "/device/page/selected/name",
+        lambda v: v is not None and _plain_name(v) == _plain_name(name),
+        lambda: controller.client.select_device_page(slot),
+    )
+    if not confirmed:
+        return (
+            f'Page "{name}" not confirmed within {timeout:g}s. It was not sent again, '
+            "so check get_selected_device before retrying."
+        )
+    await _await_quiet(controller)
+    return _read_selected_device(controller)
+
+
+async def _reset_device_parameter(
+    controller: BitwigOSCController, param_index: int
+) -> str:
+    missing = await _no_device(controller)
+    if missing:
+        return missing
+    prefix = f"/device/param/{param_index}"
+    await _ensure_received(controller, f"{prefix}/exists")
+    get = controller.server.get_message
+    if not get(f"{prefix}/exists"):
+        return _missing_parameter_text(controller, param_index)
+
+    name = get(f"{prefix}/name")
+    before = get(f"{prefix}/value")
+    controller.client.reset_device_parameter(param_index)
+    timeout = get_settings().confirm_timeout
+    if not await _wait_until(
+        controller, _moved_from(lambda: get(f"{prefix}/value"), before), timeout
+    ):
+        return (
+            f"{name} reset sent, but Bitwig pushed no new value within {timeout:g}s. "
+            "It may already be at its default. Check get_selected_device; it was not "
+            "sent again."
+        )
+    await _await_quiet(controller)
+    shown = get(f"{prefix}/valueStr") or "?"
+    return f"{name} reset to {shown} (raw {_raw(get(f'{prefix}/value'))})"
+
+
+def _moved_from(read: Callable[[], Any], before: Any) -> Callable[[], bool]:
+    """A condition that is true once the value read differs from `before`."""
+    moved = _moved(before)
+    return lambda: moved(read())
+
+
+async def _page_device_bank(controller: BitwigOSCController, direction: str) -> str:
+    missing = await _no_device(controller)
+    if missing:
+        return missing
+    before = _chain_snapshot(controller)
+    controller.client.page_device_bank(direction)
+    timeout = get_settings().confirm_timeout
+    if not await _wait_until(
+        controller, lambda: _chain_snapshot(controller) != before, timeout
+    ):
+        edge = "last" if direction == "next" else "first"
+        return (
+            f"The device bank did not change within {timeout:g}s: this may be the {edge} "
+            f"page of devices, or Bitwig did not send the new page. Chain: "
+            f"{_chain_list(controller)}"
+        )
+    await _await_quiet(controller)
+    return f"Devices: {_chain_list(controller)}"
 
 
 async def execute_tool(
@@ -3479,6 +3789,64 @@ async def _execute_tool(
 
         elif name == "toggle_device_window":
             text = await _toggle_device_window(controller)
+            return [TextContent(type="text", text=text)]
+
+        elif name == "remove_device":
+            expected_name = arguments.get("expected_name")
+
+            if expected_name is None:
+                raise ValueError("Missing required argument: expected_name")
+
+            if not isinstance(expected_name, str) or not expected_name.strip():
+                raise ValueError("Invalid expected_name: must be a non-empty string")
+
+            text = await _remove_device(controller, expected_name)
+            return [TextContent(type="text", text=text)]
+
+        elif name == "duplicate_device":
+            text = await _duplicate_device(controller)
+            return [TextContent(type="text", text=text)]
+
+        elif name == "select_parameter_page":
+            page = arguments.get("page")
+
+            if page is None:
+                raise ValueError("Missing required argument: page")
+
+            if isinstance(page, str) and page.strip().isdigit():
+                page = int(page.strip())
+            if isinstance(page, str):
+                page = page.strip()
+                if not page:
+                    raise ValueError(
+                        "Invalid page: must be a name or a slot number 1-8"
+                    )
+            elif isinstance(page, bool) or not isinstance(page, int):
+                raise ValueError("Invalid page: must be a name or a slot number 1-8")
+            elif page < 1 or page > 8:
+                raise ValueError("Invalid page: slot number must be between 1 and 8")
+
+            text = await _select_parameter_page(controller, page)
+            return [TextContent(type="text", text=text)]
+
+        elif name == "reset_device_parameter":
+            param_index = arguments.get("param_index")
+
+            if param_index is None:
+                raise ValueError("Missing required argument: param_index")
+
+            if not isinstance(param_index, int) or param_index < 1 or param_index > 8:
+                raise ValueError("Invalid param_index: must be between 1 and 8")
+
+            text = await _reset_device_parameter(controller, param_index)
+            return [TextContent(type="text", text=text)]
+
+        elif name == "next_device_page":
+            text = await _page_device_bank(controller, "next")
+            return [TextContent(type="text", text=text)]
+
+        elif name == "previous_device_page":
+            text = await _page_device_bank(controller, "previous")
             return [TextContent(type="text", text=text)]
 
         # Browser tools
