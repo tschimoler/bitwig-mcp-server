@@ -2,27 +2,40 @@
 Tests for insert_device and load_preset.
 
 The rig plays Bitwig for one track: a device chain, and a browser that lists results
-16 to a page. Each client call pushes what Bitwig would send back, and the pushes
-land when the tool waits, as in test_device_writes.
+16 to a page, with an optional File Type filter. Each client call pushes what Bitwig
+would send back, and the pushes land when the tool waits, as in test_device_writes.
 """
 
-from unittest.mock import call
+from unittest.mock import call, patch
 
 import pytest
 
-from .test_device_writes import _Bitwig, _call, _sibling
+from .test_device_writes import _Bitwig, _call, _param, _sibling
 
 SLOTS = 4
 
 
 class _Rig:
     def __init__(
-        self, chain=(), selected=None, results=(), track="Drums", kind="device"
+        self,
+        chain=(),
+        selected=None,
+        results=(),
+        track="Drums",
+        kind="device",
+        file_types=(),
+        params=None,
+        preset_params=None,
     ):
         self.chain = list(chain)
         self.selected = selected  # 1-based slot of the cursor device, or None
         self.results = list(results)
         self.kind = kind
+        # File Type filter items, the first being the wildcard; () means no such filter
+        self.file_types = list(file_types)
+        self.file_type_pos = 0
+        self.params = dict(params or {})
+        self.preset_params = dict(preset_params or {})
         self.pos = None  # 0-based index of the selected browser result
         self.browsing = False
         self.anchor_slot = None
@@ -44,6 +57,7 @@ class _Rig:
             "/device/exists": int(self.selected is not None),
             "/device/name": name,
         }
+        pushes |= self.params
         for slot in range(1, SLOTS + 1):
             device = self.chain[slot - 1] if slot <= len(self.chain) else None
             pushes |= _sibling(slot, device, selected=int(slot == self.selected))
@@ -52,12 +66,18 @@ class _Rig:
     def _browser_pushes(self):
         page = 0 if self.pos is None else self.pos // 16
         selected = None if self.pos is None else self.pos % 16 + 1
-        # A filter column with a name, so the open browser isn't seeded again
         pushes = {
             "/browser/isActive": int(self.browsing),
             "/browser/filter/1/exists": 1,
+            "/browser/filter/1/name": "Type",  # So the open browser isn't seeded again
         }
-        pushes["/browser/filter/1/name"] = "Type"
+        if self.file_types:
+            pushes["/browser/filter/2/name"] = "File Type"
+            pushes["/browser/filter/2/wildcard"] = self.file_types[0]
+            for j, item in enumerate(self.file_types, start=1):
+                prefix = f"/browser/filter/2/item/{j}"
+                pushes[f"{prefix}/name"] = item
+                pushes[f"{prefix}/isSelected"] = int(j - 1 == self.file_type_pos)
         for slot in range(1, 17):
             index = page * 16 + slot - 1
             present = index < len(self.results)
@@ -78,6 +98,8 @@ class _Rig:
         bitwig.pushes_on("browse_for_device", self._open_device)
         bitwig.pushes_on("browse_for_preset", self._open_preset)
         bitwig.pushes_on("navigate_browser_result", self._move)
+        bitwig.pushes_on("navigate_browser_filter", self._move_filter)
+        bitwig.pushes_on("reset_browser_filter", self._reset_filter)
         bitwig.pushes_on("commit_browser_selection", self._commit)
         bitwig.pushes_on("cancel_browser", self._cancel)
 
@@ -121,6 +143,14 @@ class _Rig:
         self.pos = new
         return list(self._browser_pushes().items())
 
+    def _move_filter(self, column, direction):
+        self.file_type_pos = min(self.file_type_pos + 1, len(self.file_types) - 1)
+        return list(self._browser_pushes().items())
+
+    def _reset_filter(self, column):
+        self.file_type_pos = 0
+        return list(self._browser_pushes().items())
+
     def _commit(self):
         name = self.results[self.pos]
         self.browsing = False
@@ -130,6 +160,7 @@ class _Rig:
             self.selected = at + 1
         else:
             self.loaded = name
+            self.params |= self.preset_params
         return list(self._chain_pushes().items()) + [("/browser/isActive", 0)]
 
     def _cancel(self):
@@ -155,10 +186,8 @@ async def test_insert_after_last_device_on_the_first_page():
         "Inserted Compressor after HW Instrument. "
         "Chain: 1 HW Instrument, 2 Compressor"
     )
-    rig.bitwig.controller.client.navigate_browser_result.assert_has_calls(
-        [call("+"), call("+")]
-    )
-    assert rig.bitwig.controller.client.navigate_browser_result.call_count == 2
+    navigate = rig.bitwig.controller.client.navigate_browser_result
+    assert navigate.call_args_list == [call("+"), call("+")]
 
 
 @pytest.mark.asyncio
@@ -222,7 +251,79 @@ async def test_a_missing_name_cancels_and_suggests_the_closest():
 
 
 @pytest.mark.asyncio
-async def test_insert_on_an_empty_track_adds_an_eq_and_removes_it_after():
+async def test_walk_stops_where_the_device_list_ends():
+    """Aardvark Preset sorts after Reverb, so it starts the presets: it is not a device."""
+    rig = _Rig(
+        chain=["HW Instrument"],
+        selected=1,
+        results=["Compressor", "Delay-2", "Reverb", "Aardvark Preset"],
+    )
+
+    text = await _call(rig.bitwig, "insert_device", {"name": "Aardvark Preset"})
+
+    assert text == (
+        'Nothing was changed: no device named "Aardvark Preset". '
+        "Closest: Compressor, Reverb, Delay-2."
+    )
+    rig.bitwig.controller.client.commit_browser_selection.assert_not_called()
+    rig.bitwig.controller.client.cancel_browser.assert_called_once_with()
+
+
+@pytest.mark.asyncio
+async def test_walk_gives_up_at_the_step_limit_and_closes_the_browser():
+    rig = _Rig(chain=["HW Instrument"], selected=1, results=DEVICES)
+
+    with patch("bitwig_mcp_server.mcp.tools._MAX_BROWSER_STEPS", 3):
+        text = await _call(rig.bitwig, "insert_device", {"name": "Zebra"})
+
+    assert text.startswith(
+        'Nothing was changed: no device named "Zebra" within 3 steps'
+    )
+    rig.bitwig.controller.client.cancel_browser.assert_called_once_with()
+    rig.bitwig.controller.client.commit_browser_selection.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_failure_mid_walk_still_closes_the_browser():
+    rig = _Rig(chain=["HW Instrument"], selected=1, results=DEVICES)
+    client = rig.bitwig.controller.client
+    steps = {"n": 0}
+
+    def flaky(direction):
+        steps["n"] += 1
+        if steps["n"] == 3:
+            raise RuntimeError("connection dropped")
+        return rig._move(direction)
+
+    rig.bitwig.pushes_on("navigate_browser_result", flaky)
+
+    # execute_tool reports the error as text; the browser must still be closed
+    text = await _call(rig.bitwig, "insert_device", {"name": "Zebra"})
+
+    assert "connection dropped" in text
+    client.cancel_browser.assert_called_once_with()
+    client.commit_browser_selection.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_device_file_type_is_set_before_the_walk_and_reset_after_commit():
+    rig = _Rig(
+        chain=["HW Instrument"],
+        selected=1,
+        results=["Compressor", "Delay-2"],
+        file_types=["Any File Type", "Device", "Preset"],
+    )
+
+    text = await _call(rig.bitwig, "insert_device", {"name": "Delay-2"})
+
+    client = rig.bitwig.controller.client
+    client.navigate_browser_filter.assert_called_once_with(2, "+")
+    client.reset_browser_filter.assert_called_once_with(2)
+    assert text.startswith("Inserted Delay-2 after HW Instrument.")
+
+
+@pytest.mark.asyncio
+async def test_empty_track_adds_an_eq_and_removes_it_after():
     rig = _Rig(chain=[], selected=None, results=["Delay-2", "Reverb"])
 
     text = await _call(rig.bitwig, "insert_device", {"name": "Delay-2"})
@@ -282,6 +383,16 @@ async def test_insert_with_no_track_selected_sends_nothing():
 
 
 @pytest.mark.asyncio
+async def test_insert_device_requires_a_name():
+    rig = _Rig()
+
+    text = await _call(rig.bitwig, "insert_device", {})
+
+    assert "Missing required argument: name" in text
+    rig.bitwig.controller.client.browse_for_device.assert_not_called()
+
+
+@pytest.mark.asyncio
 async def test_load_preset_walks_the_preset_browser_and_reports_the_device():
     rig = _Rig(
         chain=["Compressor"],
@@ -300,6 +411,24 @@ async def test_load_preset_walks_the_preset_browser_and_reports_the_device():
 
 
 @pytest.mark.asyncio
+async def test_load_preset_reports_the_values_after_the_commit():
+    rig = _Rig(
+        chain=["Compressor"],
+        selected=1,
+        results=["Soft Compression"],
+        kind="preset",
+        params=_param(1, "Threshold", 40, "-20.0 dB") | _param(2, "Ratio", 20, "2:1"),
+        preset_params=_param(1, "Threshold", 20, "-13.8 dB")
+        | _param(2, "Ratio", 60, "5:1"),
+    )
+
+    text = await _call(rig.bitwig, "load_preset", {"name": "Soft Compression"})
+
+    assert "1 Threshold = -13.8 dB; 2 Ratio = 5:1" in text
+    assert "-20.0 dB" not in text
+
+
+@pytest.mark.asyncio
 async def test_load_preset_with_no_device_selected_sends_nothing():
     rig = _Rig(chain=[], selected=None, results=["Soft Compression"], kind="preset")
 
@@ -307,13 +436,3 @@ async def test_load_preset_with_no_device_selected_sends_nothing():
 
     assert "No device is selected" in text
     rig.bitwig.controller.client.browse_for_preset.assert_not_called()
-
-
-@pytest.mark.asyncio
-async def test_insert_device_requires_a_name():
-    rig = _Rig()
-
-    text = await _call(rig.bitwig, "insert_device", {})
-
-    assert "Missing required argument: name" in text
-    rig.bitwig.controller.client.browse_for_device.assert_not_called()

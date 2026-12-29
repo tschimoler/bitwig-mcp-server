@@ -1102,53 +1102,6 @@ def get_bitwig_tools() -> List[Tool]:
             },
         ),
         Tool(
-            name="device_browser_workflow",
-            description=(
-                "Open the browser, then step through its tabs, filters and results. "
-                "It does not insert anything: call commit_browser_selection to insert "
-                "the selected device, or cancel_browser to close the browser."
-            ),
-            inputSchema={
-                "type": "object",
-                "properties": {
-                    "position": {
-                        "type": "string",
-                        "enum": ["after", "before"],
-                        "description": "Position to insert device (before or after selected device)",
-                        "default": "after",
-                    },
-                    "num_tab_navigations": {
-                        "type": "integer",
-                        "description": "Number of tab navigations (+ for next, - for previous)",
-                        "default": 0,
-                    },
-                    "filter_navigations": {
-                        "type": "array",
-                        "items": {
-                            "type": "object",
-                            "properties": {
-                                "filter_index": {
-                                    "type": "integer",
-                                    "description": "Index of the filter column (1-6)",
-                                },
-                                "steps": {
-                                    "type": "integer",
-                                    "description": "Number of navigation steps (+ for next, - for previous)",
-                                },
-                            },
-                            "required": ["filter_index", "steps"],
-                        },
-                        "description": "List of filter navigation operations",
-                    },
-                    "result_navigations": {
-                        "type": "integer",
-                        "description": "Number of result navigations (+ for next, - for previous)",
-                        "default": 0,
-                    },
-                },
-            },
-        ),
-        Tool(
             name="preset_browser_workflow",
             description="Complete workflow for browsing and loading a preset",
             inputSchema={
@@ -2723,12 +2676,14 @@ async def _apply_session(
     return _recipe_report(applied, failures, notes)
 
 
-async def _await_quiet(controller: BitwigOSCController) -> bool:
+async def _await_quiet(
+    controller: BitwigOSCController, quiet: float = _PUSH_QUIET
+) -> bool:
     """Wait for the updates pushed after a change to stop arriving."""
     server = controller.server
     return await _wait_until(
         controller,
-        lambda: time.monotonic() - server.last_state_change >= _PUSH_QUIET,
+        lambda: time.monotonic() - server.last_state_change >= quiet,
         _PUSH_TIMEOUT,
     )
 
@@ -3248,10 +3203,15 @@ async def _page_device_bank(controller: BitwigOSCController, direction: str) -> 
 # ---- insert_device and load_preset
 #
 # Both walk the browser one result at a time, reading the names Bitwig pushes for
-# each page, and commit the one they find. A walk is the only way to tell a unique
-# prefix from an ambiguous one, so a prefix match walks back to the result.
+# each page, and commit the one they find. A walk is bounded by a step count and a
+# time budget, so it ends inside the tool call's timeout. A walk that fails, or is cut
+# short by that timeout, always closes the browser, so no preview is left in the chain.
 
-_MAX_BROWSER_STEPS = 2000  # A bound on the walk, far above any browser's results
+_MAX_BROWSER_STEPS = 300  # Far above a device list, so it bounds a runaway walk
+_BROWSER_BUDGET = 40.0  # Seconds, well under the MCP request timeout
+_FILTER_STEPS = 16  # Steps to move the File Type filter onto its devices item
+_DEVICE_FILE_TYPE = "device"  # Part of the File Type item that lists devices
+_SETTLE_QUIET = 0.5  # Seconds without a push before a preset's values are read
 _EQ_ANCHOR = "EQ+"  # Added to give a track with no devices something to insert after
 
 
@@ -3290,8 +3250,80 @@ async def _step_result(controller: BitwigOSCController, direction: str) -> bool:
     return changed
 
 
-async def _cancel_browser(controller: BitwigOSCController) -> None:
+def _filter_items(
+    controller: BitwigOSCController, column: int
+) -> tuple[tuple[str, bool], ...]:
+    """The (name, selected) of each item in a filter column, as Bitwig lists it."""
+    get = controller.server.get_message
+    items = []
+    for j in range(1, 17):
+        prefix = f"/browser/filter/{column}/item/{j}"
+        name = get(f"{prefix}/name")
+        if name is not None:
+            items.append((str(name), bool(get(f"{prefix}/isSelected"))))
+    return tuple(items)
+
+
+async def _restrict_to_devices(controller: BitwigOSCController) -> Optional[int]:
+    """Set the File Type filter to its devices item, so the walk ends with the devices.
+
+    Returns the column set, or None if there is no such item; the filter is then
+    reset to where it was found.
+    """
+    get = controller.server.get_message
+    column = next(
+        (
+            i
+            for i in range(1, _FILTER_COLUMNS + 1)
+            if str(get(f"/browser/filter/{i}/name") or "").strip().lower()
+            == "file type"
+        ),
+        None,
+    )
+    if column is None:
+        return None
+    wildcard = get(f"/browser/filter/{column}/wildcard")
+    target = next(
+        (
+            name
+            for name, _ in _filter_items(controller, column)
+            if _DEVICE_FILE_TYPE in name.lower() and name != wildcard
+        ),
+        None,
+    )
+    if target is None:
+        return None
+    for _ in range(_FILTER_STEPS):
+        items = _filter_items(controller, column)
+        if any(selected and name == target for name, selected in items):
+            return column
+        controller.client.navigate_browser_filter(column, "+")
+        moved = await _wait_until(
+            controller,
+            lambda: _filter_items(controller, column) != items,
+            _PUSH_TIMEOUT,
+        )
+        if not moved:
+            break
+        await _await_quiet(controller)
+    controller.client.reset_browser_filter(column)
+    return None
+
+
+async def _close_browser(
+    controller: BitwigOSCController, column: Optional[int]
+) -> None:
+    """Close the browser after a walk, resetting the filter the walk set."""
+    if column is not None:
+        controller.client.reset_browser_filter(column)
     await _set_browser(controller, False, controller.client.cancel_browser)
+
+
+def _abandon_browser(controller: BitwigOSCController, column: Optional[int]) -> None:
+    """Close the browser without waiting, for a walk cut short by an exception."""
+    if column is not None:
+        controller.client.reset_browser_filter(column)
+    controller.client.cancel_browser()
 
 
 async def _open_for_walk(
@@ -3317,22 +3349,37 @@ async def _walk_back(
 
 
 async def _find_browser_result(
-    controller: BitwigOSCController, wanted: str, what: str
+    controller: BitwigOSCController,
+    wanted: str,
+    what: str,
+    column: Optional[int],
+    device_list: bool,
 ) -> Optional[str]:
     """Select the browser result named `wanted`, walking the list from the top.
 
-    Returns None once the result is selected. Otherwise the browser has been
-    cancelled, and the string says why nothing was changed.
+    Returns None once it is selected. Otherwise the browser has been closed, and the
+    string says why nothing was changed.
 
-    Matching takes an exact name first, then a name equal but for case, then a
-    prefix that only one result has. An exact match stops the walk; the others walk
-    to the end, and then back to the chosen result.
+    Matching takes an exact name first, then one equal but for case, then a prefix
+    only one result has. An exact match ends the walk. Otherwise the walk goes to its
+    end, or to the budget, then back to the chosen result. With device_list, the walk
+    also ends where the names stop being in order: that is where Bitwig's device list
+    ends and its presets begin, and the first preset is not matched.
     """
     seen: list[str] = []
     case_match: Optional[int] = None
     prefixes: list[int] = []
     lowered = wanted.lower()
-    for _ in range(_MAX_BROWSER_STEPS):
+    deadline = time.monotonic() + _BROWSER_BUDGET
+    stop = "end"
+    boundary = False
+    while True:
+        if len(seen) >= _MAX_BROWSER_STEPS:
+            stop = "steps"
+            break
+        if time.monotonic() > deadline:
+            stop = "time"
+            break
         if not await _step_result(controller, "+"):
             break
         raw = _selected_name(controller)
@@ -3341,6 +3388,9 @@ async def _find_browser_result(
         name = raw.strip()
         position = len(seen)
         seen.append(name)
+        if device_list and position and name.lower() < seen[position - 1].lower():
+            boundary = True
+            break
         if name == wanted:
             return None
         if name.lower() == lowered:
@@ -3349,30 +3399,43 @@ async def _find_browser_result(
         elif name.lower().startswith(lowered):
             prefixes.append(position)
 
-    if not seen:
-        await _cancel_browser(controller)
+    if stop != "end":
+        await _close_browser(controller, column)
+        if stop == "time":
+            limit = f"{_BROWSER_BUDGET:g} s"
+        else:
+            limit = f"{_MAX_BROWSER_STEPS} steps"
+        return (
+            f'Nothing was changed: no {what} named "{wanted}" within {limit}, after '
+            f"{len(seen)} results. Use the full name, or narrow the browser first."
+        )
+
+    # The entry the walk stopped on is a preset, so it is not a candidate
+    devices = seen[:-1] if boundary else seen
+    if not devices:
+        await _close_browser(controller, column)
         return f'Nothing was changed: Bitwig listed no {what}s, so "{wanted}" was not found.'
     if case_match is not None:
         target = case_match
     elif len(prefixes) == 1:
         target = prefixes[0]
     else:
-        await _cancel_browser(controller)
+        await _close_browser(controller, column)
         if prefixes:
-            listed = ", ".join(seen[p] for p in prefixes)
+            listed = ", ".join(devices[p] for p in prefixes)
             return (
                 f'Nothing was changed: "{wanted}" matches more than one {what}: '
                 f"{listed}. Use the full name."
             )
-        closest = difflib.get_close_matches(wanted, seen, n=3, cutoff=0.0)
+        closest = difflib.get_close_matches(wanted, devices, n=3, cutoff=0.0)
         return (
             f'Nothing was changed: no {what} named "{wanted}". '
             f"Closest: {', '.join(closest)}."
         )
-    if not await _walk_back(controller, len(seen) - 1 - target, seen[target]):
-        await _cancel_browser(controller)
+    if not await _walk_back(controller, len(seen) - 1 - target, devices[target]):
+        await _close_browser(controller, column)
         return (
-            f'Nothing was changed: could not select "{seen[target]}" again. '
+            f'Nothing was changed: could not select "{devices[target]}" again. '
             "Check get_browser_state before retrying."
         )
     return None
@@ -3439,20 +3502,30 @@ async def _insert_after(
     )
     if failure:
         return False, failure
-    missing = await _find_browser_result(controller, name, "device")
-    if missing:
-        return False, missing
-    # The walk may have matched a prefix, so name what is actually selected
-    found = (_selected_name(controller) or name).strip()
-    controller.client.commit_browser_selection()
-    timeout = get_settings().confirm_timeout
-    if not await _wait_until(
-        controller, lambda: _chain_snapshot(controller) != before, timeout
-    ):
-        return False, (
-            f"Inserting {name} not confirmed within {timeout:g}s. It may still take "
-            "effect, so check list_device_chain before retrying. It was not sent again."
+    column: Optional[int] = None
+    try:
+        column = await _restrict_to_devices(controller)
+        missing = await _find_browser_result(
+            controller, name, "device", column, device_list=True
         )
+        if missing:
+            return False, missing
+        # A prefix may have matched, so name what is actually selected
+        found = (_selected_name(controller) or name).strip()
+        controller.client.commit_browser_selection()
+        if column is not None:
+            controller.client.reset_browser_filter(column)
+        timeout = get_settings().confirm_timeout
+        if not await _wait_until(
+            controller, lambda: _chain_snapshot(controller) != before, timeout
+        ):
+            return False, (
+                f"Inserting {found} not confirmed within {timeout:g}s. It may still take "
+                "effect, so check list_device_chain before retrying. It was not sent again."
+            )
+    except BaseException:
+        _abandon_browser(controller, column)
+        raise
     await _await_quiet(controller)
     return True, (
         f"Inserted {found} {position} {anchor_name}. Chain: {_chain_list(controller)}"
@@ -3496,26 +3569,6 @@ async def _insert_device(
     return f"{text}\n{removed}"
 
 
-async def _load_preset(controller: BitwigOSCController, name: str) -> str:
-    missing = await _no_device(controller)
-    if missing:
-        return missing
-    device = controller.server.get_message("/device/name")
-    failure = await _open_for_walk(controller, controller.client.browse_for_preset)
-    if failure:
-        return failure
-    missing = await _find_browser_result(controller, name, "preset")
-    if missing:
-        return missing
-    found = (_selected_name(controller) or name).strip()
-    controller.client.commit_browser_selection()
-    await _await_quiet(controller)
-    return (
-        f"Loaded {found} onto {device}. Bitwig does not report the preset's name, so "
-        f"check the parameters: {_parameter_text(controller)}"
-    )
-
-
 def _parameter_text(controller: BitwigOSCController) -> str:
     """The parameters on the current page, as "slot name = value" pairs."""
     get = controller.server.get_message
@@ -3525,6 +3578,46 @@ def _parameter_text(controller: BitwigOSCController) -> str:
         if get(f"/device/param/{i}/exists")
     ]
     return "; ".join(listed) or "none reported"
+
+
+def _parameter_values(controller: BitwigOSCController) -> tuple[tuple[Any, Any], ...]:
+    get = controller.server.get_message
+    return tuple(
+        (get(f"/device/param/{i}/name"), get(f"/device/param/{i}/valueStr"))
+        for i in range(1, 9)
+        if get(f"/device/param/{i}/exists")
+    )
+
+
+async def _load_preset(controller: BitwigOSCController, name: str) -> str:
+    missing = await _no_device(controller)
+    if missing:
+        return missing
+    device = controller.server.get_message("/device/name")
+    failure = await _open_for_walk(controller, controller.client.browse_for_preset)
+    if failure:
+        return failure
+    try:
+        missing = await _find_browser_result(
+            controller, name, "preset", None, device_list=False
+        )
+        if missing:
+            return missing
+        found = (_selected_name(controller) or name).strip()
+        before = _parameter_values(controller)
+        controller.client.commit_browser_selection()
+        # The new values arrive as pushes: wait for them to change, then for quiet
+        await _wait_until(
+            controller, lambda: _parameter_values(controller) != before, _PUSH_TIMEOUT
+        )
+        await _await_quiet(controller, quiet=_SETTLE_QUIET)
+    except BaseException:
+        _abandon_browser(controller, None)
+        raise
+    return (
+        f"Loaded {found} onto {device}. Bitwig does not report the preset's name, so "
+        f"check the parameters: {_parameter_text(controller)}"
+    )
 
 
 async def execute_tool(
@@ -4303,80 +4396,6 @@ async def _execute_tool(
             return [
                 TextContent(
                     type="text", text=f"Navigated to {direction} browser result"
-                )
-            ]
-
-        elif name == "device_browser_workflow":
-            position = arguments.get("position", "after")
-            num_tab_navigations = arguments.get("num_tab_navigations", 0)
-            filter_navigations = arguments.get("filter_navigations", [])
-            result_navigations = arguments.get("result_navigations", 0)
-
-            # Validate parameters
-            if position not in ["after", "before"]:
-                raise ValueError("Invalid position: must be 'after' or 'before'")
-
-            if not isinstance(num_tab_navigations, int):
-                raise ValueError("Invalid num_tab_navigations: must be an integer")
-
-            if not isinstance(result_navigations, int):
-                raise ValueError("Invalid result_navigations: must be an integer")
-
-            # Convert filter_navigations to the format required by browse_and_insert_device
-            filter_nav_list = []
-            if filter_navigations:
-                for filter_nav in filter_navigations:
-                    filter_index = filter_nav.get("filter_index")
-                    steps = filter_nav.get("steps")
-
-                    if filter_index is None or steps is None:
-                        raise ValueError(
-                            "Filter navigation missing filter_index or steps"
-                        )
-
-                    if (
-                        not isinstance(filter_index, int)
-                        or filter_index < 1
-                        or filter_index > 6
-                    ):
-                        raise ValueError(
-                            f"Invalid filter_index: {filter_index} must be between 1 and 6"
-                        )
-
-                    if not isinstance(steps, int):
-                        raise ValueError(f"Invalid steps: {steps} must be an integer")
-
-                    filter_nav_list.append((filter_index, steps))
-
-            # Execute the workflow
-            # Open device browser
-            controller.client.browse_for_device(position)
-
-            # Navigate through tabs
-            for _ in range(abs(num_tab_navigations)):
-                direction = "+" if num_tab_navigations >= 0 else "-"
-                controller.client.navigate_browser_tab(direction)
-
-            # Apply filter selections
-            if filter_nav_list:
-                for filter_index, steps in filter_nav_list:
-                    for _ in range(abs(steps)):
-                        direction = "+" if steps >= 0 else "-"
-                        controller.client.navigate_browser_filter(
-                            filter_index, direction
-                        )
-
-            # Navigate through results
-            for _ in range(abs(result_navigations)):
-                direction = "+" if result_navigations >= 0 else "-"
-                controller.client.navigate_browser_result(direction)
-
-            # Commit selection
-            controller.client.commit_browser_selection()
-
-            return [
-                TextContent(
-                    type="text", text="Device browser workflow completed successfully"
                 )
             ]
 
