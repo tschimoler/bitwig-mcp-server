@@ -178,6 +178,23 @@ class Settings(BaseSettings):
         default=8080, description="Port for MCP server HTTP/SSE transport"
     )
 
+    # Eventide H9 (over MIDI, no Bitwig needed)
+    h9_midi_port: str = Field(
+        default="Port 5",
+        description=(
+            "Part of the MIDI port name the H9 is on. The DIN connection through the "
+            "MOTU micro lite is port 5 (the port name varies, so match by text)"
+        ),
+    )
+    h9_poll_interval: float = Field(
+        default=2.0,
+        ge=0,
+        description=(
+            "Seconds between reads of the H9's current preset while its port is open; "
+            "0 turns polling off"
+        ),
+    )
+
     class Config:
         """Configuration for settings behavior."""
 

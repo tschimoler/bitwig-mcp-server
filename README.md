@@ -183,6 +183,20 @@ confirm (`BITWIG_MCP_ARM_CONFIRM_TIMEOUT`, 10 s).
 - **get_track_info**: Get information about a specific track
 - **get_device_parameters**: Get information about the selected device parameters
 
+### Eventide H9
+
+These tools talk to the H9 over MIDI and work without Bitwig. The pedal is on port 5 of the MOTU micro lite (DIN).
+`BITWIG_MCP_H9_MIDI_PORT` is the part of the port name to match (default `Port 5`), and
+`BITWIG_MCP_H9_POLL_INTERVAL` is how often the current preset is read, in seconds (default 2; 0 turns polling off).
+
+- **h9_status**: The current preset, its algorithm, and the ten knobs by name
+- **h9_list_presets**: The 99 stored presets with their algorithms
+- **h9_select_preset**: Load a preset by number or name, then confirm it from the pedal
+- **h9_set_parameter**: Set a knob by name. Knobs with no known scale take `unit="percent"` or `unit="raw"`
+
+Bitwig must not also send SysEx to the H9's port (for example an H9 controller script), or the pedal's replies can
+interleave.
+
 ## Available Resources
 
 - **bitwig://project/info**: Project information

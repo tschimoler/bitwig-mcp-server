@@ -249,6 +249,18 @@ async def test_call_tool_connects_lazily(bitwig_mcp_server, mock_osc_controller)
 
 
 @pytest.mark.asyncio
+async def test_h9_tool_does_not_wait_for_bitwig(bitwig_mcp_server, mock_osc_controller):
+    """An H9 tool runs over MIDI, so calling it doesn't start the OSC controller (PRU-37)."""
+    mock_execute_tool = AsyncMock(return_value=[TextContent(type="text", text="ok")])
+
+    with patch("bitwig_mcp_server.mcp.tools.execute_tool", mock_execute_tool):
+        await bitwig_mcp_server.call_tool("h9_status", {})
+
+    mock_osc_controller.start.assert_not_called()
+    mock_execute_tool.assert_awaited_once()
+
+
+@pytest.mark.asyncio
 async def test_call_tool_send_only_when_port_busy(
     bitwig_mcp_server, mock_osc_controller
 ):

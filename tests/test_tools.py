@@ -73,6 +73,11 @@ def test_get_bitwig_tools():
         "previous_device_page",
         "insert_device",
         "load_preset",
+        # H9 (no Bitwig needed)
+        "h9_status",
+        "h9_list_presets",
+        "h9_select_preset",
+        "h9_set_parameter",
         # Recipes
         "list_recipes",
         "apply_recipe",
