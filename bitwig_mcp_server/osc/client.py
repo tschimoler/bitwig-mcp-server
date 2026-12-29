@@ -842,6 +842,17 @@ class BitwigOSCClient:
         """
         self.send("/device/remove", None)
 
+    def add_eq(self) -> None:
+        """Add an EQ as the last device on the selected track, even an empty one
+
+        Used to give a track with no devices something for the browser to insert
+        after. Bitwig sends no browser data until a device is selected.
+
+        Raises:
+            ConnectionError: If unable to send the command
+        """
+        self.send("/eq/add", None)
+
     def duplicate_device(self) -> None:
         """Duplicate the selected device, placing the copy after it
 

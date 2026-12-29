@@ -71,6 +71,8 @@ def test_get_bitwig_tools():
         "reset_device_parameter",
         "next_device_page",
         "previous_device_page",
+        "insert_device",
+        "load_preset",
         # Recipes
         "list_recipes",
         "apply_recipe",
@@ -89,7 +91,6 @@ def test_get_bitwig_tools():
         "reset_browser_filter",
         "navigate_browser_result",
         # Browser workflow tools
-        "device_browser_workflow",
         "preset_browser_workflow",
         # Browser content tools
         "search_device_browser",
@@ -1309,80 +1310,6 @@ async def test_execute_tool_navigate_browser_result():
     )
     assert "Error" in result[0].text
     assert "Invalid direction" in result[0].text
-
-
-@pytest.mark.asyncio
-async def test_execute_tool_device_browser_workflow():
-    """Test execute_tool with device_browser_workflow tool."""
-    # Create a mock controller
-    controller = MagicMock()
-    controller.client.browse_for_device = MagicMock()
-    controller.client.navigate_browser_tab = MagicMock()
-    controller.client.navigate_browser_filter = MagicMock()
-    controller.client.navigate_browser_result = MagicMock()
-    controller.client.commit_browser_selection = MagicMock()
-
-    # Test with basic parameters
-    result = await execute_tool(
-        controller,
-        "device_browser_workflow",
-        {
-            "position": "after",
-            "num_tab_navigations": 2,
-            "filter_navigations": [
-                {"filter_index": 1, "steps": 3},
-                {"filter_index": 2, "steps": -1},
-            ],
-            "result_navigations": 4,
-        },
-    )
-
-    # Check that all required methods were called
-    controller.client.browse_for_device.assert_called_with("after")
-    assert controller.client.navigate_browser_tab.call_count == 2
-    assert controller.client.navigate_browser_filter.call_count == 4  # 3 + 1
-    assert controller.client.navigate_browser_result.call_count == 4
-    controller.client.commit_browser_selection.assert_called_once()
-
-    # Check the result
-    assert "Device browser workflow completed successfully" in result[0].text
-
-    # Test with invalid parameters
-    result = await execute_tool(
-        controller, "device_browser_workflow", {"position": "invalid"}
-    )
-    assert "Error" in result[0].text
-    assert "Invalid position" in result[0].text
-
-    result = await execute_tool(
-        controller, "device_browser_workflow", {"num_tab_navigations": "invalid"}
-    )
-    assert "Error" in result[0].text
-    assert "Invalid num_tab_navigations" in result[0].text
-
-    result = await execute_tool(
-        controller,
-        "device_browser_workflow",
-        {
-            "filter_navigations": [
-                {"filter_index": 0, "steps": 1}  # Invalid filter index
-            ]
-        },
-    )
-    assert "Error" in result[0].text
-    assert "Invalid filter_index" in result[0].text
-
-    result = await execute_tool(
-        controller,
-        "device_browser_workflow",
-        {
-            "filter_navigations": [
-                {"filter_index": 1, "steps": "invalid"}  # Invalid steps
-            ]
-        },
-    )
-    assert "Error" in result[0].text
-    assert "Invalid steps" in result[0].text
 
 
 @pytest.mark.asyncio
