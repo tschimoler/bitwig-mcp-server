@@ -42,6 +42,12 @@ from bitwig_mcp_server.recipes import (
 )
 from bitwig_mcp_server.settings import Settings, get_settings
 from bitwig_mcp_server.utils.device_recommender import BitwigDeviceRecommender
+from bitwig_mcp_server.utils.param_values import (
+    Reading,
+    distance,
+    is_steady,
+    parse_reading,
+)
 from bitwig_mcp_server.utils.pan import (
     pan_reached,
     pan_text,
@@ -994,6 +1000,35 @@ def get_bitwig_tools() -> List[Tool]:
                     }
                 },
                 "required": ["param_index"],
+            },
+        ),
+        Tool(
+            name="set_device_parameter_by_name",
+            description=(
+                "Set a parameter of the selected device by name, in the units Bitwig shows: "
+                'name "Threshold" with value "-18 dB", "Attack" "10 ms", "Ratio" "4:1", '
+                '"Mix" "50 %", or a named value such as "On" or a filter type. Looks on the '
+                "current page first, then the device's other pages; if the parameter is on "
+                "another page, the device is left on that page. Bitwig's display is read back, "
+                "so the reply gives what was reached; if the exact value is not a step, the "
+                "nearest one is used and the reply says so. Requires Takeover Mode = Immediate."
+            ),
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "name": {
+                        "type": "string",
+                        "description": "Parameter name as the device shows it (case ignored)",
+                    },
+                    "value": {
+                        "type": "string",
+                        "description": (
+                            'Value with its unit, e.g. "-18 dB", "10 ms", "4:1", "50 %", '
+                            'or a named value such as "On"'
+                        ),
+                    },
+                },
+                "required": ["name", "value"],
             },
         ),
         Tool(
@@ -3387,6 +3422,342 @@ def _moved_from(read: Callable[[], Any], before: Any) -> Callable[[], bool]:
     return lambda: moved(read())
 
 
+# ---- set a device parameter by name, in its own units
+#
+# A value is written as raw 0-127 and read back from the display string Bitwig pushes
+# for it. A number is found by binary search over the raw range, which assumes the
+# display rises (or falls) steadily; a named value is found by stepping through all 128
+# raw values once. A refusal after writing puts the parameter back where it was.
+
+_PARAM_BANK_LIMIT = 16  # Bank pages searched for a name, as a guard against a loop
+_BANK_SIZE = 8
+_LABEL_LIST_LIMIT = 24
+
+
+def _params_on_page(controller: BitwigOSCController) -> List[tuple[int, Any]]:
+    """The parameters on the selected page, as (index, name) for slots 1-8."""
+    get = controller.server.get_message
+    return [
+        (i, get(f"/device/param/{i}/name"))
+        for i in range(1, _BANK_SIZE + 1)
+        if get(f"/device/param/{i}/exists")
+    ]
+
+
+def _selected_page(controller: BitwigOSCController) -> Optional[tuple[int, str]]:
+    """The selected parameter page, as (slot, name), if it is in the current bank."""
+    selected = controller.server.get_message("/device/page/selected/name")
+    if selected is None:
+        return None
+    return next(
+        (
+            (slot, page)
+            for slot, page in _visible_pages(controller)
+            if _plain_name(page) == _plain_name(selected)
+        ),
+        None,
+    )
+
+
+async def _confirm_page(controller: BitwigOSCController, slot: int, page: str) -> bool:
+    """Select a parameter page by slot, and wait for its parameters to arrive."""
+    confirmed = await _write(
+        controller,
+        "/device/page/selected/name",
+        lambda v: v is not None and _plain_name(v) == _plain_name(page),
+        lambda: controller.client.select_device_page(slot),
+    )
+    if confirmed:
+        await _await_quiet(controller)
+    return confirmed
+
+
+def _unconfirmed_parameter(name: Any, raw: int) -> str:
+    timeout = get_settings().confirm_timeout
+    return (
+        f"{name} at raw {raw} not confirmed within {timeout:g}s. It was not sent again, "
+        "so check get_selected_device before retrying."
+    )
+
+
+async def _locate_parameter(
+    controller: BitwigOSCController, name: str
+) -> tuple[Optional[int], Optional[str]]:
+    """The index of the named parameter, with its page selected; or the reply to give.
+
+    The selected page is looked at first. The device's other pages are visited, in
+    bank order, only if the name is not there.
+    """
+    await _ensure_received(controller, "/device/page/selected/name")
+    wanted = _plain_name(name).lower()
+    home = _selected_page(controller)
+
+    here = [
+        (i, n)
+        for i, n in _params_on_page(controller)
+        if _plain_name(n).lower() == wanted
+    ]
+    if len(here) == 1:
+        return here[0][0], None
+    if len(here) > 1:
+        listing = ", ".join(f"{i} {n}" for i, n in here)
+        return None, (
+            f'"{name}" matches {len(here)} parameters on this page ({listing}). '
+            "Set one by its index with set_device_parameter."
+        )
+
+    timeout = get_settings().confirm_timeout
+    listed: List[str] = []
+    found: List[tuple[int, str, int, Any]] = []  # slot, page, index, parameter name
+    banks: List[tuple[str, ...]] = []
+    while True:
+        names = tuple(page for _, page in _visible_pages(controller))
+        if names in banks or len(banks) >= _PARAM_BANK_LIMIT:
+            break
+        banks.append(names)
+        for slot, page in _visible_pages(controller):
+            if not await _confirm_page(controller, slot, page):
+                return None, (
+                    f'Page "{page}" not confirmed within {timeout:g}s while looking for '
+                    f'"{name}". It was not sent again; check get_selected_device.'
+                )
+            params = _params_on_page(controller)
+            shown = ", ".join(f"{i} {n}" for i, n in params) or "no parameters"
+            listed.append(f"{page}: {shown}")
+            for i, n in params:
+                if _plain_name(n).lower() == wanted:
+                    found.append((slot, page, i, n))
+        # A bank holds 8 pages; fewer means this is the last one.
+        if len(names) < _BANK_SIZE or not await _next_bank(controller, names):
+            break
+
+    if len(found) == 1:
+        slot, page, index, _ = found[0]
+        if not await _confirm_page(controller, slot, page):
+            return (
+                None,
+                f'Page "{page}" not confirmed within {timeout:g}s. It was not sent again.',
+            )
+        return index, None
+
+    if home is not None:
+        await _confirm_page(controller, home[0], home[1])
+    if found:
+        where = "; ".join(f'"{page}" {i} {n}' for _, page, i, n in found)
+        return None, (
+            f'"{name}" is on more than one page ({where}). Select the page with '
+            "select_parameter_page, then set it with set_device_parameter by index."
+        )
+    return None, (
+        f'No parameter "{name}" on this device. Parameters by page: {"; ".join(listed) or "none"}.'
+    )
+
+
+async def _next_bank(controller: BitwigOSCController, names: tuple[str, ...]) -> bool:
+    """Page the device bank on, and wait for its page names to change."""
+    controller.client.page_device_parameter_bank("next")
+    return await _wait_until(
+        controller,
+        lambda: tuple(page for _, page in _visible_pages(controller)) != names,
+        get_settings().confirm_timeout,
+    )
+
+
+async def _probe(
+    controller: BitwigOSCController, index: int, raw: int
+) -> Optional[str]:
+    """Write a raw value to a parameter; return the display string Bitwig then shows.
+
+    None if the value is not confirmed. A value the cache already shows is not sent.
+    """
+    prefix = f"/device/param/{index}"
+    confirmed = await _write(
+        controller,
+        f"{prefix}/value",
+        _near(raw),
+        lambda: controller.client.set_device_parameter(index, raw),
+    )
+    if not confirmed:
+        return None
+    await _await_quiet(controller)
+    return str(controller.server.get_message(f"{prefix}/valueStr") or "?")
+
+
+async def _refuse_restoring(
+    controller: BitwigOSCController, index: int, original: Any, message: str
+) -> str:
+    """A refusal after probing: put the parameter back to the raw value it had."""
+    if not isinstance(original, (int, float)):
+        return message
+    raw = round(original)
+    if await _probe(controller, index, raw) is None:
+        return f"{message} Putting it back to raw {raw} was not confirmed; check get_selected_device."
+    return f"{message} Put back to raw {raw}."
+
+
+async def _search_numeric(
+    controller: BitwigOSCController,
+    index: int,
+    name: Any,
+    value: str,
+    target: Reading,
+    ends: tuple[Reading, str, Reading, str],
+    original: Any,
+) -> str:
+    """Find the raw value whose display is nearest `target`, by binary search."""
+    low, low_text, high, high_text = ends
+
+    async def refuse(message: str) -> str:
+        return await _refuse_restoring(controller, index, original, message)
+
+    shown_ends = f'"{low_text.strip()}" at raw 0, "{high_text.strip()}" at raw 127'
+    if target.unit and (low.unit != target.unit or high.unit != target.unit):
+        return await refuse(
+            f"{name} is shown as {shown_ends}, not in {target.unit}. Not set."
+        )
+    if low.value == high.value:
+        return await refuse(
+            f"{name} reads the same at both ends ({shown_ends}). Not set."
+        )
+    rising = high.value > low.value
+    if not min(low.value, high.value) <= target.value <= max(low.value, high.value):
+        return await refuse(
+            f"{name} ranges from {shown_ends}; {value} is outside that. Not set."
+        )
+
+    readings: Dict[int, Reading] = {0: low, 127: high}
+    texts: Dict[int, str] = {0: low_text, 127: high_text}
+    lo, hi = 0, 127
+    # Keep lo below the target and hi above it, or stop on an exact match.
+    while hi - lo > 1:
+        mid = (lo + hi) // 2
+        text = await _probe(controller, index, mid)
+        if text is None:
+            return _unconfirmed_parameter(name, mid)
+        reading = parse_reading(text)
+        if reading is None or reading.unit != low.unit:
+            return await refuse(
+                f'{name} shows "{text.strip()}" at raw {mid}, not a value in the same '
+                "units as raw 0 and 127. Not set."
+            )
+        readings[mid] = reading
+        texts[mid] = text
+        if reading.value == target.value:
+            break
+        if (reading.value < target.value) == rising:
+            lo = mid
+        else:
+            hi = mid
+
+    raws = sorted(readings)
+    if not is_steady([readings[r].value for r in raws], rising):
+        seen = ", ".join(f"raw {r} {texts[r].strip()}" for r in raws)
+        return await refuse(
+            f"{name} does not rise steadily with its raw value ({seen}), so the value "
+            f"cannot be searched for. Not set."
+        )
+
+    best = min(raws, key=lambda r: (distance(readings[r].value, target.value), r))
+    final = await _probe(controller, index, best)
+    if final is None:
+        return _unconfirmed_parameter(name, best)
+    shown_text = final.strip()
+    if distance(readings[best].value, target.value) == 0:
+        return f"{name} = {shown_text} (raw {best})"
+    return f"{name} = {shown_text} (asked {value}; nearest step, raw {best})"
+
+
+async def _search_named(
+    controller: BitwigOSCController,
+    index: int,
+    name: Any,
+    value: str,
+    ends: tuple[str, str],
+    original: Any,
+) -> str:
+    """Find the raw value whose display text is `value`, stepping through all 128."""
+    low_text, high_text = ends
+    wanted = _plain_name(value).lower()
+    texts: Dict[int, str] = {0: low_text, 127: high_text}
+    for raw in range(128):
+        if raw not in texts:
+            text = await _probe(controller, index, raw)
+            if text is None:
+                return _unconfirmed_parameter(name, raw)
+            texts[raw] = text
+        if _plain_name(texts[raw]).lower() == wanted:
+            final = await _probe(controller, index, raw)
+            if final is None:
+                return _unconfirmed_parameter(name, raw)
+            return f"{name} = {final.strip()} (raw {raw})"
+
+    labels = list(dict.fromkeys(_plain_name(texts[r]) for r in sorted(texts)))
+    listed = ", ".join(labels[:_LABEL_LIST_LIMIT])
+    if len(labels) > _LABEL_LIST_LIMIT:
+        listed += f" (and {len(labels) - _LABEL_LIST_LIMIT} more)"
+    return await _refuse_restoring(
+        controller,
+        index,
+        original,
+        f'{name} has no value "{value}". Values it shows: {listed}.',
+    )
+
+
+async def _set_device_parameter_by_name(
+    controller: BitwigOSCController, name: str, value: str
+) -> str:
+    missing = await _no_device(controller)
+    if missing:
+        return missing
+    index, reply = await _locate_parameter(controller, name)
+    if index is None:
+        return reply or f'No parameter "{name}" on this device.'
+
+    get = controller.server.get_message
+    prefix = f"/device/param/{index}"
+    param_name = get(f"{prefix}/name")
+    original = get(f"{prefix}/value")
+
+    low_text = await _probe(controller, index, 0)
+    if low_text is None:
+        return _unconfirmed_parameter(param_name, 0)
+    high_text = await _probe(controller, index, 127)
+    if high_text is None:
+        return _unconfirmed_parameter(param_name, 127)
+    low, high = parse_reading(low_text), parse_reading(high_text)
+    shown_ends = f'"{low_text.strip()}" at raw 0, "{high_text.strip()}" at raw 127'
+
+    target = parse_reading(value)
+    if target is None:
+        if low is not None and high is not None:
+            return await _refuse_restoring(
+                controller,
+                index,
+                original,
+                f"{param_name} shows numbers ({shown_ends}). Give the value with its unit.",
+            )
+        return await _search_named(
+            controller, index, param_name, value, (low_text, high_text), original
+        )
+    if low is None or high is None:
+        return await _refuse_restoring(
+            controller,
+            index,
+            original,
+            f"{param_name} does not show a plain number at both ends ({shown_ends}). "
+            "Give one of the names it shows.",
+        )
+    return await _search_numeric(
+        controller,
+        index,
+        param_name,
+        value,
+        target,
+        (low, low_text, high, high_text),
+        original,
+    )
+
+
 async def _page_device_bank(controller: BitwigOSCController, direction: str) -> str:
     missing = await _no_device(controller)
     if missing:
@@ -4493,6 +4864,24 @@ async def _execute_tool(
                 raise ValueError("Invalid page: slot number must be between 1 and 8")
 
             text = await _select_parameter_page(controller, page)
+            return [TextContent(type="text", text=text)]
+
+        elif name == "set_device_parameter_by_name":
+            param_name = arguments.get("name")
+            value = arguments.get("value")
+
+            if not isinstance(param_name, str) or not param_name.strip():
+                raise ValueError("Missing required argument: name")
+            if value is None or isinstance(value, (bool, dict, list)):
+                raise ValueError("Missing required argument: value")
+            if isinstance(value, str) and not value.strip():
+                raise ValueError(
+                    "Invalid value: give a number with its unit, or a name"
+                )
+
+            text = await _set_device_parameter_by_name(
+                controller, param_name.strip(), str(value).strip()
+            )
             return [TextContent(type="text", text=text)]
 
         elif name == "reset_device_parameter":
