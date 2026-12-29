@@ -521,7 +521,11 @@ def get_bitwig_tools() -> List[Tool]:
         ),
         Tool(
             name="duplicate_track",
-            description="Duplicate a track",
+            description=(
+                "Duplicate a track. Brings Bitwig to the front first (macOS), since "
+                "Bitwig ignores the duplicate while another app is in front, then "
+                "reports the copy from the track list."
+            ),
             inputSchema={
                 "type": "object",
                 "properties": {
@@ -1503,7 +1507,20 @@ async def _delete_track(
 
 
 async def _duplicate_track(controller: BitwigOSCController, track_index: int) -> str:
-    """Duplicate a track and report the copy from what Bitwig sent for it."""
+    """Bring Bitwig forward, then duplicate the track and report the copy.
+
+    Bitwig ignores the duplicate while another app is in front, so nothing is sent
+    unless Bitwig is frontmost.
+    """
+    async with _action_lock:
+        await bring_bitwig_to_front("the duplicate")
+        return await _send_duplicate_track(controller, track_index)
+
+
+async def _send_duplicate_track(
+    controller: BitwigOSCController, track_index: int
+) -> str:
+    """Send the duplicate and report the copy from what Bitwig sent for it."""
     copy_index = track_index + 1
     if copy_index > track_bank_size(controller):
         controller.client.duplicate_track(track_index)
