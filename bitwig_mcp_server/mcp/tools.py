@@ -498,7 +498,8 @@ def get_bitwig_tools() -> List[Tool]:
                 "undone via Bitwig's own undo (Ctrl+Z), not through this tool. List the "
                 "tracks first, then pass the exact name of the track in expected_name: "
                 "the delete is refused if that isn't the name at track_index, and it is "
-                "never resent. Tracks below the deleted one move up one."
+                "never resent. Tracks below the deleted one move up one. A duplicate "
+                "has the same name as its original, so the name can't tell them apart."
             ),
             inputSchema={
                 "type": "object",
@@ -1389,29 +1390,19 @@ def _with_inactive_note(tool: Tool) -> Tool:
 
 
 # ---- track list changes: delete, duplicate and add shift the indexes after them
-
-
-def _slot_moved(
-    controller: BitwigOSCController, index: int, old_name: Any
-) -> Callable[[], bool]:
-    """True once the track at `index` is no longer `old_name`, or the slot is empty"""
-    get = controller.server.get_message
-
-    def moved() -> bool:
-        name = get(f"/track/{index}/name")
-        return get(f"/track/{index}/exists") in (0, False) or (
-            name is not None and name != old_name
-        )
-
-    return moved
+#
+# Bitwig renumbers default names by position ("Audio 17" becomes "Audio 16" when
+# track 16 goes), so a name can read the same before and after a change. The track
+# count is the reliable signal: the last slot empties on a delete and fills on an
+# add or duplicate. A name that changed is a second signal.
 
 
 async def _wait_for_shift(
     controller: BitwigOSCController, settled: Callable[[], bool]
 ) -> bool:
-    """Wait for Bitwig to push the shifted track names, without asking for them.
+    """Wait for Bitwig to push the shifted track list, without asking for it.
 
-    If they don't arrive in time the track list is marked stale until they do.
+    If it doesn't arrive in time the track list is marked stale until it does.
     """
     if await _wait_until(controller, settled, get_settings().confirm_timeout):
         return True
@@ -1420,6 +1411,49 @@ async def _wait_for_shift(
 
 
 _STALE_NOTE = "the track list may have shifted, check in Bitwig"
+
+
+def _deleted(
+    controller: BitwigOSCController, index: int, old_name: Any, last: int
+) -> Callable[[], bool]:
+    """True once a delete at `index` has shifted the list, `last` being its last track"""
+    get = controller.server.get_message
+
+    def shifted() -> bool:
+        name = get(f"/track/{index}/name")
+        if name is not None and name != old_name:
+            return True
+        return get(f"/track/{last}/exists") in (0, False)
+
+    return shifted
+
+
+def _grew(
+    controller: BitwigOSCController,
+    slot: int,
+    name_index: int,
+    name_before: Any,
+    since: float,
+) -> Callable[[], bool]:
+    """True once `slot` holds a track and `name_index` shows the name Bitwig sent.
+
+    A name equal to the cached one sends nothing, and the cache is right already. A
+    slot past the visible bank can't be seen, so only the name is waited for.
+    """
+    server = controller.server
+    name_address = f"/track/{name_index}/name"
+
+    def grew() -> bool:
+        if slot <= track_bank_size(controller) and server.get_message(
+            f"/track/{slot}/exists"
+        ) not in (1, True):
+            return False
+        name = server.get_message(name_address)
+        return name is not None and (
+            server.received_since(name_address, since) or name == name_before
+        )
+
+    return grew
 
 
 async def _delete_track(
@@ -1444,9 +1478,10 @@ async def _delete_track(
     if not matches:
         return f'Track {track_index} is "{cached}", not "{expected_name}". Nothing deleted.'
 
+    last = _last_track(controller)
     controller.client.delete_track(track_index)
     shifted = await _wait_for_shift(
-        controller, _slot_moved(controller, track_index, cached)
+        controller, _deleted(controller, track_index, cached, last)
     )
     if shifted:
         return f'Deleted track {track_index} "{cached}". Any tracks below moved up one.'
@@ -1459,7 +1494,7 @@ async def _delete_track(
 
 
 async def _duplicate_track(controller: BitwigOSCController, track_index: int) -> str:
-    """Duplicate a track and report the copy from the name Bitwig pushes for it."""
+    """Duplicate a track and report the copy from what Bitwig sent for it."""
     copy_index = track_index + 1
     if copy_index > track_bank_size(controller):
         controller.client.duplicate_track(track_index)
@@ -1468,16 +1503,14 @@ async def _duplicate_track(controller: BitwigOSCController, track_index: int) ->
             "so its index and name can't be read here. Check in Bitwig."
         )
 
-    address = f"/track/{copy_index}/name"
-    before = controller.server.get_message(address)
+    last = _last_track(controller)
+    name_before = controller.server.get_message(f"/track/{copy_index}/name")
+    since = time.monotonic()
     controller.client.duplicate_track(track_index)
+    grew = _grew(controller, last + 1, copy_index, name_before, since)
 
-    def copied() -> bool:
-        name = controller.server.get_message(address)
-        return name is not None and name != before
-
-    if await _wait_for_shift(controller, copied):
-        name = controller.server.get_message(address)
+    if await _wait_for_shift(controller, grew):
+        name = controller.server.get_message(f"/track/{copy_index}/name")
         return (
             f'Duplicated track {track_index}: the copy is track {copy_index} "{name}".'
         )
@@ -1490,7 +1523,7 @@ async def _duplicate_track(controller: BitwigOSCController, track_index: int) ->
 
 
 async def _add_track(controller: BitwigOSCController, track_type: str) -> str:
-    """Add a track at the end and report its index and name from the pushes."""
+    """Add a track at the end and report its index and name from what Bitwig sent."""
     new_index = _last_track(controller) + 1
     if new_index > track_bank_size(controller):
         controller.client.add_track(track_type)
@@ -1499,22 +1532,13 @@ async def _add_track(controller: BitwigOSCController, track_type: str) -> str:
             "index and name can't be read here. Check in Bitwig."
         )
 
-    server = controller.server
-    name_address = f"/track/{new_index}/name"
-    exists_address = f"/track/{new_index}/exists"
+    name_before = controller.server.get_message(f"/track/{new_index}/name")
     since = time.monotonic()
     controller.client.add_track(track_type)
+    grew = _grew(controller, new_index, new_index, name_before, since)
 
-    def added() -> bool:
-        # A name from before this add may still sit in the cache for the slot
-        return (
-            server.get_message(exists_address) in (1, True)
-            and server.received_since(name_address, since)
-            and bool(server.get_message(name_address))
-        )
-
-    if await _wait_for_shift(controller, added):
-        name = server.get_message(name_address)
+    if await _wait_for_shift(controller, grew):
+        name = controller.server.get_message(f"/track/{new_index}/name")
         return f'Added {track_type} track {new_index} "{name}"'
     timeout = get_settings().confirm_timeout
     return (

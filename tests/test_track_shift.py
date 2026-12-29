@@ -38,7 +38,12 @@ class _Project:
         )
 
     def publish(self):
-        """Push every slot as Bitwig would after a change"""
+        """Push every slot as Bitwig would after a change.
+
+        Like DrivenByMoss, only a value that differs from the last one is sent, so
+        only those are marked as arrived.
+        """
+        before = dict(self.messages)
         self.messages.clear()
         for i in range(1, self.bank + 1):
             if i <= len(self.tracks):
@@ -46,6 +51,9 @@ class _Project:
                 self.messages[f"/track/{i}/name"] = self.tracks[i - 1]
             else:
                 self.messages[f"/track/{i}/exists"] = 0
+        for address, value in self.messages.items():
+            if before.get(address) != value:
+                self.arrived.add(address)
 
 
 def _project_with_delete_pushes(names, bank=BANK):
@@ -326,3 +334,70 @@ def test_stale_flag_not_set_when_the_shift_already_arrived():
     server.mark_track_list_stale(lambda: server.get_message("/track/2/name") == "Snare")
 
     assert not server.is_track_list_stale()
+
+
+# ---- default names renumber, and duplicates share a name (PRU-16 UAT, 2026-12-29)
+
+
+def _renumbering(tracks):
+    """Default names ("Audio N") take their position, as Bitwig renumbers them"""
+    return [
+        f"Audio {i}" if t.startswith("Audio ") else t
+        for i, t in enumerate(tracks, start=1)
+    ]
+
+
+@pytest.mark.asyncio
+async def test_delete_confirms_on_the_count_when_renumbering_keeps_the_name():
+    """Deleting "Audio 2" renumbers "Audio 3" to "Audio 2": the name at 2 doesn't change"""
+    project = _Project(["Audio 1", "Audio 2", "Audio 3"])
+
+    def delete(index):
+        project.tracks.pop(index - 1)
+        project.tracks = _renumbering(project.tracks)
+        project.publish()
+
+    project.controller.client.delete_track.side_effect = delete
+
+    text = await _run(
+        project, "delete_track", {"track_index": 2, "expected_name": "Audio 2"}
+    )
+
+    assert text == 'Deleted track 2 "Audio 2". Any tracks below moved up one.'
+    assert project.messages["/track/2/name"] == "Audio 2"
+    assert project.messages["/track/3/exists"] == 0
+    project.controller.server.mark_track_list_stale.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_duplicate_of_a_name_shared_with_the_next_track_confirms_on_the_count():
+    """The copy is "Grandmother" and so is track 2, so the name at 2 doesn't change"""
+    project = _Project(["Grandmother", "Grandmother", "Snare"])
+
+    def duplicate(index):
+        project.tracks.insert(index, project.tracks[index - 1])
+        project.publish()
+
+    project.controller.client.duplicate_track.side_effect = duplicate
+
+    text = await _run(project, "duplicate_track", {"track_index": 1})
+
+    assert text == 'Duplicated track 1: the copy is track 2 "Grandmother".'
+    project.controller.server.mark_track_list_stale.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_add_of_a_default_name_confirms_on_the_count():
+    """Adding "Audio 3" to a list whose slot 3 cached "Audio 3" from a deleted track"""
+    project = _Project(["Audio 1", "Audio 2"])
+    project.messages["/track/3/name"] = "Audio 3"  # left from a track deleted earlier
+
+    def add(track_type):
+        project.tracks.append("Audio 3")
+        project.publish()
+
+    project.controller.client.add_track.side_effect = add
+
+    text = await _run(project, "add_track", {"track_type": "audio"})
+
+    assert text == 'Added audio track 3 "Audio 3"'
