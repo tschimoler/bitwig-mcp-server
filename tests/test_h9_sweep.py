@@ -11,6 +11,8 @@ assert _spec is not None and _spec.loader is not None
 h9 = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(h9)
 
+CC_STATUS = 0xBF  # control change on channel 16
+
 # The preset dump captured on Tom's pedal (docs/h9-sysex.md): Digital Delay, module 1, algorithm 0.
 CAPTURED_DUMP = "\r\n".join(
     [
@@ -25,11 +27,17 @@ CAPTURED_DUMP = "\r\n".join(
 )
 
 
-class FakePedal:
-    """Stands in for h9.Pedal: holds one preset dump and applies dump write-backs to it.
+@pytest.fixture(autouse=True)
+def no_settle(monkeypatch):
+    monkeypatch.setattr(h9, "SWEEP_SETTLE_SECONDS", 0)
 
-    With decimal_updates, the knob's decimal value follows its raw value (0-100). Without it, the
-    decimal line stays as it was, as docs/h9-sysex.md says the pedal's does after a write.
+
+class FakePedal:
+    """Stands in for h9.Pedal: one preset, with the pedal's behaviour for CCs and dump writes.
+
+    A CC on channel 16 sets the knob the way the pedal does: its raw value and the real-unit value
+    it computes both change (the real-unit value here is raw / full scale * 100). A dump write
+    replaces the preset with the dump as sent. ignore_ccs models a pedal that doesn't react.
     """
 
     def __init__(
@@ -37,30 +45,36 @@ class FakePedal:
         dump: str,
         knob: int,
         *,
-        decimal_updates: bool = True,
+        ignore_ccs: bool = False,
         fail_on_read: int | None = None,
     ) -> None:
         self.dump = dump
         self.knob = knob
-        self.decimal_updates = decimal_updates
+        self.ignore_ccs = ignore_ccs
         self.fail_on_read = fail_on_read
         self.reads = 0
         self.sent: list[list[int]] = []
-        self._original_decimal = h9.dump_lines(dump)[4]
 
     def send(self, message: list[int]) -> None:
         self.sent.append(message)
-        parsed = h9.parse(message)
-        if parsed is None or parsed[1] != h9.PROGRAM_DUMP:
+        if len(message) == 3 and message[0] == CC_STATUS:
+            if not self.ignore_ccs:
+                self._apply_cc(message[1], message[2])
             return
-        lines = bytes(parsed[2]).decode("ascii").split("\r\n")
-        if self.decimal_updates:
-            raw = int(lines[1].split()[h9.KNOB_FIELD[self.knob]], 16)
-            fields = lines[4].split()
-            fields[h9.decimal_index(self.knob)] = f"{raw / h9.KNOB_MAX * 100:.2f}"
-            lines[4] = " ".join(fields)
-        else:
-            lines[4] = self._original_decimal
+        parsed = h9.parse(message)
+        if parsed is not None and parsed[1] == h9.PROGRAM_DUMP:
+            self.dump = bytes(parsed[2]).decode("ascii")
+
+    def _apply_cc(self, cc: int, value: int) -> None:
+        assert cc == 21 + self.knob
+        raw = round(value * h9.KNOB_MAX / 127)
+        lines = self.dump.split("\r\n")
+        hex_fields = lines[1].split()
+        hex_fields[h9.KNOB_FIELD[self.knob]] = f"{raw:x}"
+        lines[1] = " ".join(hex_fields)
+        decimal = lines[4].split()
+        decimal[h9.decimal_index(self.knob)] = f"{raw / h9.KNOB_MAX * 100:.2f}"
+        lines[4] = " ".join(decimal)
         self.dump = "\r\n".join(lines)
 
     def request(
@@ -84,27 +98,35 @@ def test_parse_target_rejects_malformed_text(text):
         h9.parse_target(text)
 
 
-def test_seventeen_steps_are_0_to_full_scale_in_sixteenths():
-    values = h9.sweep_raw_values(17)
-    assert len(values) == 17
+def test_default_sweep_visits_every_cc_value_from_0_to_127():
+    assert h9.sweep_cc_values(h9.SWEEP_STEPS) == list(range(128))
+
+
+@pytest.mark.parametrize("steps", [2, 5, 17, 33])
+def test_steps_span_0_to_127_in_strict_order(steps):
+    values = h9.sweep_cc_values(steps)
+    assert len(values) == steps
     assert values[0] == 0
-    assert values[1] == 0x7FE0 // 16 == 2046
-    assert values[-1] == 0x7FE0
-    assert values == [2046 * step for step in range(17)]
+    assert values[-1] == 127
+    assert values == sorted(set(values))
 
 
-@pytest.mark.parametrize("steps", [2, 5, 9, 33])
-def test_steps_span_the_full_range_in_order(steps):
-    values = h9.sweep_raw_values(steps)
-    assert values[0] == 0
-    assert values[-1] == h9.KNOB_MAX
-    assert values == sorted(values)
-    assert all(0 <= value <= h9.KNOB_MAX for value in values)
+@pytest.mark.parametrize("steps", [1, 129])
+def test_steps_outside_2_to_128_are_rejected(steps):
+    with pytest.raises(ValueError, match="2-128"):
+        h9.sweep_cc_values(steps)
 
 
-def test_fewer_than_two_steps_is_rejected():
-    with pytest.raises(ValueError, match="at least 2"):
-        h9.sweep_raw_values(1)
+def test_control_change_targets_knob_k_as_cc_21_plus_k_on_channel_16():
+    assert h9.control_change(1, 5) == [0xBF, 22, 5]
+    assert h9.control_change(10, 127) == [0xBF, 31, 127]
+
+
+def test_control_change_rejects_values_and_knobs_out_of_range():
+    with pytest.raises(ValueError, match="0-127"):
+        h9.control_change(1, 128)
+    with pytest.raises(ValueError, match="knob must be 1-10"):
+        h9.control_change(11, 0)
 
 
 def test_preset_algorithm_reads_module_and_algorithm_from_the_header():
@@ -122,41 +144,50 @@ def test_decimal_index_rejects_a_knob_outside_1_to_10():
         h9.decimal_index(11)
 
 
-def test_sweep_writes_every_step_reads_it_back_and_restores_the_preset(capsys):
+def test_sweep_sets_each_cc_value_reads_the_pedal_and_restores_the_preset(capsys):
     pedal = FakePedal(CAPTURED_DUMP, knob=1)
 
-    rows = h9.sweep(pedal, 1, 0, 1, 17)
+    rows = h9.sweep(pedal, 1, 0, 1, h9.SWEEP_STEPS)
 
-    assert [row["raw_written"] for row in rows] == h9.sweep_raw_values(17)
-    assert all(row["raw_read"] == row["raw_written"] for row in rows)
+    cc_sent = [m[2] for m in pedal.sent if m[0] == CC_STATUS]
+    assert cc_sent == list(range(128))
+    assert [row["cc"] for row in rows] == list(range(128))
+    raw = [row["raw_read"] for row in rows]
+    assert raw == sorted(set(raw))
+    assert raw[0] == 0
+    assert raw[-1] == h9.KNOB_MAX
     values = [float(row["value"]) for row in rows]
-    assert values == sorted(values)
+    assert values == sorted(set(values))
     assert values[0] == 0.0
     assert values[-1] == 100.0
-    # 17 step writes, then the restore write: 18 dump writes in all.
-    dump_writes = [m for m in pedal.sent if h9.parse(m)[1] == h9.PROGRAM_DUMP]
-    assert len(dump_writes) == 18
+    # The only dump write is the restore, and it is the last message sent.
+    dump_writes = [
+        m for m in pedal.sent if h9.parse(m) and h9.parse(m)[1] == h9.PROGRAM_DUMP
+    ]
+    assert len(dump_writes) == 1
     assert h9.parse(pedal.sent[-1])[2] == CAPTURED_DUMP.encode("ascii")
     assert h9.dump_lines(pedal.dump)[1] == h9.dump_lines(CAPTURED_DUMP)[1]
     assert "read back unchanged" in capsys.readouterr().out
 
 
-def test_sweep_warns_when_the_decimal_line_does_not_update(capsys):
-    pedal = FakePedal(CAPTURED_DUMP, knob=1, decimal_updates=False)
+def test_sweep_warns_when_the_knob_does_not_move(capsys):
+    pedal = FakePedal(CAPTURED_DUMP, knob=1, ignore_ccs=True)
 
     rows = h9.sweep(pedal, 1, 0, 1, 5)
 
-    assert {row["value"] for row in rows} == {"59.65"}
-    assert all(row["raw_read"] == row["raw_written"] for row in rows)
-    assert "decimal line did not change" in capsys.readouterr().out
+    assert {row["raw_read"] for row in rows} == {0x5EA0}
+    out = capsys.readouterr().out
+    assert "raw value did not move" in out
+    assert "decimal line did not change" in out
 
 
 def test_sweep_restores_the_preset_when_a_read_fails_midway():
     pedal = FakePedal(CAPTURED_DUMP, knob=1, fail_on_read=4)
 
     with pytest.raises(TimeoutError):
-        h9.sweep(pedal, 1, 0, 1, 17)
+        h9.sweep(pedal, 1, 0, 1, h9.SWEEP_STEPS)
 
+    assert h9.parse(pedal.sent[-1])[1] == h9.PROGRAM_DUMP
     assert h9.parse(pedal.sent[-1])[2] == CAPTURED_DUMP.encode("ascii")
 
 
@@ -164,7 +195,7 @@ def test_sweep_refuses_a_preset_that_uses_another_algorithm():
     pedal = FakePedal(CAPTURED_DUMP, knob=1)
 
     with pytest.raises(ValueError, match="uses module 1, algorithm 0"):
-        h9.sweep(pedal, 1, 1, 1, 17)
+        h9.sweep(pedal, 1, 1, 1, h9.SWEEP_STEPS)
 
     assert pedal.sent == []
 
@@ -173,7 +204,7 @@ def test_sweep_rejects_a_knob_outside_1_to_10_before_touching_the_pedal():
     pedal = FakePedal(CAPTURED_DUMP, knob=11)
 
     with pytest.raises(ValueError, match="knob must be 1-10"):
-        h9.sweep(pedal, 1, 0, 11, 17)
+        h9.sweep(pedal, 1, 0, 11, h9.SWEEP_STEPS)
 
     assert pedal.sent == []
     assert pedal.reads == 0

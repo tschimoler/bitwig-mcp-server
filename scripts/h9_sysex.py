@@ -16,9 +16,8 @@ everything sent and received to a JSONL file in --out-dir.
     uv run scripts/h9_sysex.py pc 2                # CHANGE: send program change for preset 2
     uv run scripts/h9_sysex.py put 10B 1           # CHANGE: set a system variable (hex)
     uv run scripts/h9_sysex.py poke 1 0x1234       # WRITE: set knob 1 via a modified dump
-    uv run scripts/h9_sysex.py sweep 1:0 1 --steps 17
-                                                   # WRITE: sweep knob 1 of module 1, algorithm 0
-                                                   # through 17 raw values, then restore the preset
+    uv run scripts/h9_sysex.py sweep 1:0 1         # WRITE: sweep knob 1 of module 1, algorithm 0 by
+                                                   # CC over 0-127, reading the preset after each step
 
 The port defaults to the first one with "H9" in its name. For DIN through an
 interface, pass --in and --out.
@@ -49,7 +48,12 @@ KNOB_MAX = 0x7FE0
 # Position of knobs 1-10 in the dump's knob line (reported order: algorithm,
 # 7 8 9 10 6 5 4 3 2 1, expression).
 KNOB_FIELD = {1: 10, 2: 9, 3: 8, 4: 7, 5: 6, 6: 5, 7: 1, 8: 2, 9: 3, 10: 4}
-SWEEP_STEPS = 17
+SWEEP_STEPS = 128  # all CC values 0-127; --steps picks an evenly spaced subset
+CC_CHANNEL = 16  # the pedal receives on channel 16 (PRU-55 UAT)
+CC_BASE = 21  # knob k is CC 21 + k, so knobs 1-10 are CC 22-31
+SWEEP_SETTLE_SECONDS = (
+    0.1  # pause after each CC before reading; not measured, tune if reads lag
+)
 
 
 def build(code: int, payload: bytes = b"", sysex_id: int = 0) -> list[int]:
@@ -121,11 +125,25 @@ def parse_target(text: str) -> tuple[int, int]:
     return int(module), int(algorithm)
 
 
-def sweep_raw_values(steps: int) -> list[int]:
-    """Evenly spaced raw knob values from 0 to KNOB_MAX (17 steps: 0, 0x7FE0/16, ..., 0x7FE0)."""
-    if steps < 2:
-        raise ValueError(f"--steps must be at least 2, got {steps}")
-    return [KNOB_MAX * step // (steps - 1) for step in range(steps)]
+def knob_cc(knob: int) -> int:
+    """The CC number that sets a knob: knob k is CC 21 + k."""
+    if knob not in KNOB_FIELD:
+        raise ValueError(f"knob must be 1-10, got {knob}")
+    return CC_BASE + knob
+
+
+def control_change(knob: int, value: int) -> list[int]:
+    """A CC message that sets a knob to a value from 0 to 127, on the pedal's channel."""
+    if not 0 <= value <= 127:
+        raise ValueError(f"CC value must be 0-127, got {value}")
+    return [0xB0 | (CC_CHANNEL - 1), knob_cc(knob), value]
+
+
+def sweep_cc_values(steps: int) -> list[int]:
+    """Evenly spaced CC values from 0 to 127, rounded half up. 128 steps is every value."""
+    if not 2 <= steps <= 128:
+        raise ValueError(f"--steps must be 2-128, got {steps}")
+    return [(127 * step + (steps - 1) // 2) // (steps - 1) for step in range(steps)]
 
 
 def preset_algorithm(text: str) -> tuple[int, int]:
@@ -248,16 +266,17 @@ def poke(pedal: Pedal, knob: int, value: int) -> None:
 def sweep(
     pedal: Pedal, module: int, algorithm: int, knob: int, steps: int
 ) -> list[dict[str, int | str]]:
-    """Write a knob through its raw range, read each step back, then restore the preset.
+    """Set a knob by CC through its range, read the preset after each step, then restore it.
 
-    Every step writes the whole current preset back with one knob changed (the only write that
-    reaches full resolution, docs/h9-sysex.md), then reads the preset to get the knob's raw value
-    and the decimal line's value. The preset must already use module:algorithm. The original dump
-    is written back in a finally block, so an error mid-sweep still restores it.
+    The pedal sets the knob itself when it gets the CC, so the preset it returns carries the raw
+    value and the real-unit (decimal) value it computed. A dump write does not give real-unit
+    data: the pedal keeps the decimal line as it was sent (PRU-55 UAT). Before running, quit the
+    H9 Control app (it polls the pedal on the same port) and disable any Bitwig device sending CCs
+    22-31. The preset must already use module:algorithm. The original dump is written back in a
+    finally block, so an error mid-sweep still restores it.
     """
-    if knob not in KNOB_FIELD:
-        raise ValueError(f"knob must be 1-10, got {knob}")
-    raw_values = sweep_raw_values(steps)
+    cc_values = sweep_cc_values(steps)
+    knob_cc(knob)  # rejects a bad knob before the pedal is touched
     original = read_program(pedal)
     current = preset_algorithm(original)
     if current != (module, algorithm):
@@ -268,19 +287,17 @@ def sweep(
 
     rows: list[dict[str, int | str]] = []
     try:
-        for step, raw in enumerate(raw_values):
-            pedal.send(
-                build(PROGRAM_DUMP, set_knob(original, knob, raw).encode("ascii"))
-            )
+        for step, cc_value in enumerate(cc_values):
+            pedal.send(control_change(knob, cc_value))
+            time.sleep(SWEEP_SETTLE_SECONDS)
             text = read_program(pedal)
             read_raw = int(dump_lines(text)[1].split()[KNOB_FIELD[knob]], 16)
             value = decimal_fields(text)[decimal_index(knob)]
             rows.append(
-                {"step": step, "raw_written": raw, "raw_read": read_raw, "value": value}
+                {"step": step, "cc": cc_value, "raw_read": read_raw, "value": value}
             )
             print(
-                f"step {step:2d}  raw written 0x{raw:04x}  raw read 0x{read_raw:04x}  "
-                f"value {value}",
+                f"step {step:3d}  cc {cc_value:3d}  raw 0x{read_raw:04x}  value {value}",
                 flush=True,
             )
     finally:
@@ -291,8 +308,8 @@ def sweep(
         else:
             print("WARNING: the preset did not read back as it was before the sweep.")
 
-    if any(row["raw_read"] != row["raw_written"] for row in rows):
-        print("WARNING: some steps did not read back the raw value that was written.")
+    if len({row["raw_read"] for row in rows}) < 2:
+        print("WARNING: the knob's raw value did not move; the CCs did not reach it.")
     if len({row["value"] for row in rows}) < 2:
         print(
             "WARNING: the decimal line did not change across steps; its values are not usable."
