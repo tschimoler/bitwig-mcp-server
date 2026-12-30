@@ -16,6 +16,8 @@ from typing import Any, AsyncIterator, Callable, Dict, List, Optional
 
 from mcp.types import TextContent, Tool
 
+from bitwig_mcp_server.h9.service import H9_TOOL_NAMES
+from bitwig_mcp_server.h9.tools import run_h9_tool
 from bitwig_mcp_server.macos import bring_bitwig_to_front
 from bitwig_mcp_server.mcp.resources import (
     _FILTER_COLUMNS,
@@ -101,6 +103,80 @@ def get_bitwig_tools() -> List[Tool]:
         List of Tool objects
     """
     tools = [
+        Tool(
+            name="h9_status",
+            description=(
+                "Read the Eventide H9 over MIDI (no Bitwig needed): the current preset, its "
+                "algorithm, and the ten knobs by name, in real units where the scale is known"
+            ),
+            inputSchema={"type": "object", "properties": {}},
+        ),
+        Tool(
+            name="h9_list_presets",
+            description=(
+                "List the H9's 99 stored presets with their names (cut to 16 characters) and "
+                "algorithms. The list is saved, so later calls are instant. Reading it from the "
+                "pedal takes about 40 s over DIN, and the pedal answers nothing else meanwhile: "
+                "don't use it during a performance. refresh=true re-reads it from the pedal"
+            ),
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "refresh": {
+                        "type": "boolean",
+                        "description": "Re-read the list from the pedal (about 40 s) instead of using the saved copy",
+                    }
+                },
+            },
+        ),
+        Tool(
+            name="h9_select_preset",
+            description=(
+                "Load a stored preset on the H9 by number (1-99), or by name once the list is loaded "
+                "(see h9_list_presets), then read the pedal back to confirm it. Loading discards the "
+                "unsaved sound; the reply says if it was unsaved, or that the check couldn't run "
+                "because the list isn't loaded"
+            ),
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "preset": {
+                        "type": ["integer", "string"],
+                        "description": "Preset number 1-99, or a stored preset's name",
+                    }
+                },
+                "required": ["preset"],
+            },
+        ),
+        Tool(
+            name="h9_set_parameter",
+            description=(
+                'Set one knob of the H9\'s current algorithm by name (e.g. "Delay Mix"), in its '
+                "real units where the pedal's scale is known. For knobs with no known scale (e.g. "
+                '"Mix" on Digital Delay), give unit="percent" (0-100 of the knob\'s range) or '
+                'unit="raw" (0-32736). The whole preset is written back and read again to '
+                "confirm; the change is in the sound and does not save the preset"
+            ),
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "name": {
+                        "type": "string",
+                        "description": 'Knob name in the current algorithm, e.g. "Delay Mix"',
+                    },
+                    "value": {
+                        "type": "number",
+                        "description": "Value in the knob's units, or a percentage or raw value with unit",
+                    },
+                    "unit": {
+                        "type": "string",
+                        "enum": ["percent", "raw"],
+                        "description": "Leave out for real units; use percent or raw for knobs with no known scale",
+                    },
+                },
+                "required": ["name", "value"],
+            },
+        ),
         Tool(
             name="list_recipes",
             description=(
@@ -4262,6 +4338,11 @@ async def execute_tool(
     Raises:
         ValueError: If tool name is unknown or arguments are invalid
     """
+    if name in H9_TOOL_NAMES:
+        # The H9 is a separate MIDI device: no Bitwig, and no need for the track bank lock
+        text = await asyncio.to_thread(run_h9_tool, name, arguments)
+        return [TextContent(type="text", text=text)]
+
     if name in _FX_TOOLS:
         try:
             # Shielded: a cancelled request must not leave the bank on the FX tracks

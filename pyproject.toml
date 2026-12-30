@@ -27,6 +27,7 @@ dependencies = [
     "beautifulsoup4>=4.12.2",
     "requests>=2.31.0",
     "pyyaml>=6.0",
+    "python-rtmidi>=1.5.8",
 ]
 
 [project.urls]
@@ -138,7 +139,3 @@ skip_empty = true
 [tool.coverage.run]
 branch = true
 source = ["bitwig_mcp_server"]
-
-[tool.deptry.per_rule_ignores]
-# scripts/h9_sysex.py declares python-rtmidi inline and is run with `uv run`
-DEP001 = ["rtmidi"]

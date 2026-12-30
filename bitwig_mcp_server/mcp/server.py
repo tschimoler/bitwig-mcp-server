@@ -158,11 +158,14 @@ class BitwigMCPServer:
             ValueError: If tool name is unknown or arguments are invalid
         """
         try:
+            from bitwig_mcp_server.h9.service import H9_TOOL_NAMES
             from bitwig_mcp_server.mcp.tools import execute_tool
 
-            await self.ensure_connected()
+            # The H9 tools talk to the pedal over MIDI, so they must not wait for Bitwig
+            if name not in H9_TOOL_NAMES:
+                await self.ensure_connected()
             result = await execute_tool(self.controller, name, arguments)
-            if self.receive_port_busy:
+            if self.receive_port_busy and name not in H9_TOOL_NAMES:
                 result = [
                     *result,
                     TextContent(type="text", text=self._send_only_notice()),
