@@ -486,10 +486,18 @@ class _Window:
     def select(self, index):
         # A hidden track can't be selected, so the selection stays where it was
         if self.showing or self.state[f"/track/{index}/activated"]:
-            self.selected = index
+            self._select_in_state(index)
 
     def select_master(self):
-        self.selected = None
+        self._select_in_state(None)
+
+    def _select_in_state(self, index):
+        # Bitwig pushes the selected flag of the track that is now selected
+        if self.selected:
+            self.state[f"/track/{self.selected}/selected"] = 0
+        self.selected = index
+        if index:
+            self.state[f"/track/{index}/selected"] = 1
 
     def run_action(self, slot):
         self.actions += 1
