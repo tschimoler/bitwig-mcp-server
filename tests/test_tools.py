@@ -476,6 +476,8 @@ def test_track_writes_say_they_are_refused_when_deactivated():
     assert "nothing sent" in tools["select_track"].description
     assert "nothing sent" not in tools["activate_track"].description
     assert "nothing sent" not in tools["delete_track"].description
+    assert "can't be confirmed" not in tools["activate_track"].description
+    assert "can't be confirmed" not in tools["deactivate_track"].description
 
 
 @pytest.mark.asyncio
@@ -2161,28 +2163,41 @@ async def test_transport_sends_nothing_without_bitwigs_state():
 
 
 def _track_active_controller(
-    monkeypatch, returncode=0, stderr=b"", frontmost=(b"true",), disarms=True
+    monkeypatch,
+    returncode=0,
+    stderr=b"",
+    frontmost=(b"true",),
+    disarms=True,
+    start_active=False,
+    confirms=True,
 ):
     """Controller, osascript and sleep fakes that record calls in one list.
 
     frontmost holds the answer to each frontmost check; the last one repeats.
+    start_active is the state Bitwig reports before the action. confirms=False
+    means Bitwig never pushes the new state after the action (slot 5 or 6).
     """
     calls = []
     answers = list(frontmost)
-    controller = _controller_with_messages(
-        {
-            "/track/1/exists": 1,
-            "/track/1/name": "Grandmother",
-            # What Bitwig reports after the disarm is sent
-            "/track/1/recarm": 0 if disarms else 1,
-            # Deactivated, yet activate and deactivate still have to be sent
-            "/track/1/activated": 0,
-        }
-    )
+    messages = {
+        "/track/1/exists": 1,
+        "/track/1/name": "Grandmother",
+        # What Bitwig reports after the disarm is sent
+        "/track/1/recarm": 0 if disarms else 1,
+        "/track/1/activated": 1 if start_active else 0,
+    }
+    controller = _controller_with_messages(messages)
     controller.client.set_track_record_arm.side_effect = lambda i, armed: calls.append(
         f"arm {i} {armed}"
     )
-    controller.client.run_action.side_effect = lambda slot: calls.append(slot)
+
+    def run_action(slot):
+        calls.append(slot)
+        # Bitwig pushes the new state for the track's activation action
+        if confirms and slot in (5, 6):
+            messages["/track/1/activated"] = 1 if slot == 5 else 0
+
+    controller.client.run_action.side_effect = run_action
     controller.client.select_track.side_effect = lambda i: calls.append(f"select {i}")
 
     async def osascript(*args, **kwargs):
@@ -2211,13 +2226,14 @@ def _track_active_controller(
 )
 async def test_set_track_active(monkeypatch, tool, verb, slot):
     """Bitwig comes forward, hidden tracks are shown, then hidden again."""
-    controller, calls = _track_active_controller(monkeypatch)
+    controller, calls = _track_active_controller(monkeypatch, start_active=slot == 6)
 
     result = await execute_tool(controller, tool, {"track_index": 1})
 
     assert result[0].text == (
-        f'{verb} sent to track 1 ("Grandmother"). '
-        "list_tracks shows whether Bitwig reports the track active."
+        'Track 1 "Grandmother" activated'
+        if slot == 5
+        else 'Track 1 "Grandmother" deactivated (and disarmed)'
     )
     disarm = [] if slot == 5 else ["arm 1 False"]
     assert calls == [
@@ -2333,7 +2349,7 @@ async def test_set_track_active_waits_for_frontmost(monkeypatch):
 
     result = await execute_tool(controller, "activate_track", {"track_index": 1})
 
-    assert result[0].text.startswith("Activate sent")
+    assert result[0].text == 'Track 1 "Grandmother" activated'
     assert calls[:6] == ["front", "sleep 0.5", "check", "sleep 0.1", "check", 17]
 
 
@@ -2343,7 +2359,9 @@ async def test_set_track_active_waits_for_frontmost(monkeypatch):
 )
 async def test_set_track_active_not_frontmost(monkeypatch, tool, verb):
     """Nothing is sent to Bitwig if it doesn't come to the front."""
-    controller, calls = _track_active_controller(monkeypatch, frontmost=(b"false",))
+    controller, calls = _track_active_controller(
+        monkeypatch, frontmost=(b"false",), start_active=tool == "deactivate_track"
+    )
 
     result = await execute_tool(controller, tool, {"track_index": 1})
 
@@ -2359,12 +2377,64 @@ async def test_set_track_active_not_frontmost(monkeypatch, tool, verb):
 @pytest.mark.asyncio
 async def test_deactivate_track_unconfirmed_disarm(monkeypatch):
     """A track that may still be armed is not deactivated."""
-    controller, calls = _track_active_controller(monkeypatch, disarms=False)
+    controller, calls = _track_active_controller(
+        monkeypatch, disarms=False, start_active=True
+    )
 
     result = await execute_tool(controller, "deactivate_track", {"track_index": 1})
 
     assert "disarmed, so it wasn't deactivated" in result[0].text
     assert [c for c in calls if isinstance(c, int)] == [17, 17]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "tool, start_active, reply",
+    [
+        ("activate_track", True, "Track 1 is already activated"),
+        ("deactivate_track", False, "Track 1 is already deactivated"),
+    ],
+)
+async def test_set_track_active_already_in_state(
+    monkeypatch, tool, start_active, reply
+):
+    """If the cache already shows the wanted state, nothing is sent at all."""
+    controller, calls = _track_active_controller(monkeypatch, start_active=start_active)
+
+    result = await execute_tool(controller, tool, {"track_index": 1})
+
+    assert result[0].text == reply
+    assert calls == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "tool, slot, reply",
+    [
+        (
+            "activate_track",
+            5,
+            'Track 1 "Grandmother": activate sent, not confirmed, check in Bitwig',
+        ),
+        (
+            "deactivate_track",
+            6,
+            'Track 1 "Grandmother": deactivate sent, not confirmed, check in Bitwig',
+        ),
+    ],
+)
+async def test_set_track_active_unconfirmed_is_not_resent(
+    monkeypatch, tool, slot, reply
+):
+    """Bitwig never pushes the new state: the reply says so, and the action runs once."""
+    controller, calls = _track_active_controller(
+        monkeypatch, start_active=slot == 6, confirms=False
+    )
+
+    result = await execute_tool(controller, tool, {"track_index": 1})
+
+    assert result[0].text == reply
+    assert calls.count(slot) == 1
 
 
 @pytest.mark.asyncio
