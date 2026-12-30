@@ -2176,12 +2176,18 @@ def _track_active_controller(
     disarms=True,
     start_active=False,
     confirms=True,
+    showing=None,
+    selects=True,
 ):
     """Controller, osascript and sleep fakes that record calls in one list.
 
     frontmost holds the answer to each frontmost check; the last one repeats.
     start_active is the state Bitwig reports before the action. confirms=False
     means Bitwig never pushes the new state after the action (slot 5 or 6).
+    showing=None: every selection works. A bool is whether the deactivated tracks
+    start shown. The show/hide toggle (slot 17) flips it, and a hidden track can't
+    be selected: the selection lands on track 2 instead, as seen live. selects=False
+    means Bitwig never pushes a selection of track 1. The state is controller.view.
     """
     calls = []
     answers = list(frontmost)
@@ -2191,20 +2197,38 @@ def _track_active_controller(
         # What Bitwig reports after the disarm is sent
         "/track/1/recarm": 0 if disarms else 1,
         "/track/1/activated": 1 if start_active else 0,
+        "/track/1/selected": 0,
+        "/track/2/selected": 0,
     }
+    view = {"showing": bool(showing)}
     controller = _controller_with_messages(messages)
+    controller.view = view
     controller.client.set_track_record_arm.side_effect = lambda i, armed: calls.append(
         f"arm {i} {armed}"
     )
 
     def run_action(slot):
         calls.append(slot)
-        # Bitwig pushes the new state for the track's activation action
-        if confirms and slot in (5, 6):
+        if slot == 17 and showing is not None:
+            view["showing"] = not view["showing"]
+        # Bitwig pushes the new state for the track's activation action, which goes
+        # to the selected track
+        if confirms and slot in (5, 6) and messages["/track/1/selected"]:
             messages["/track/1/activated"] = 1 if slot == 5 else 0
 
+    def select_track(i):
+        calls.append(f"select {i}")
+        if not selects:
+            return
+        if showing is not None and not view["showing"]:
+            messages["/track/1/selected"] = 0
+            messages["/track/2/selected"] = 1
+            return
+        messages["/track/1/selected"] = 1 if i == 1 else 0
+        messages["/track/2/selected"] = 1 if i == 2 else 0
+
     controller.client.run_action.side_effect = run_action
-    controller.client.select_track.side_effect = lambda i: calls.append(f"select {i}")
+    controller.client.select_track.side_effect = select_track
 
     async def osascript(*args, **kwargs):
         output = b""
@@ -2280,6 +2304,65 @@ async def test_set_track_active_missing_track(monkeypatch):
 
     assert result[0].text == "Error: Track 9 not found"
     assert [c for c in calls if isinstance(c, int)] == [17, 17]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("showing", [True, False])
+@pytest.mark.parametrize(
+    "tool, start_active, slot, reply",
+    [
+        ("activate_track", False, 5, 'Track 1 "Grandmother" activated'),
+        (
+            "deactivate_track",
+            True,
+            6,
+            'Track 1 "Grandmother" deactivated (and disarmed)',
+        ),
+    ],
+)
+async def test_set_track_active_leaves_the_view_as_found(
+    monkeypatch, tool, start_active, slot, reply, showing
+):
+    """Visible tracks stay visible, hidden ones stay hidden, and the action is sent once.
+
+    A visible start means the first toggle hides the tracks, so the target isn't
+    selected and the toggle is sent again. The action then goes to the selected track.
+    """
+    controller, calls = _track_active_controller(
+        monkeypatch, start_active=start_active, showing=showing
+    )
+
+    result = await execute_tool(controller, tool, {"track_index": 1})
+
+    assert result[0].text == reply
+    assert calls.count(slot) == 1
+    assert calls.count("select 1") == (2 if showing else 1)
+    # Two toggles in total whichever way it started, so the view ends as it was
+    assert [c for c in calls if isinstance(c, int) and c == 17] == [17, 17]
+    assert controller.view["showing"] is showing
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("showing", [True, False])
+@pytest.mark.parametrize(
+    "tool, start_active", [("activate_track", False), ("deactivate_track", True)]
+)
+async def test_set_track_active_sends_nothing_when_the_selection_never_lands(
+    monkeypatch, tool, start_active, showing
+):
+    """Without a confirmed selection, no action or disarm is sent, and the view is put back."""
+    controller, calls = _track_active_controller(
+        monkeypatch, start_active=start_active, showing=showing, selects=False
+    )
+
+    result = await execute_tool(controller, tool, {"track_index": 1})
+
+    assert result[0].text == 'couldn\'t select track 1 "Grandmother"; nothing changed'
+    assert calls.count("select 1") == 2
+    assert not any(isinstance(c, int) and c in (5, 6, 16) for c in calls)
+    assert not any(isinstance(c, str) and c.startswith("arm") for c in calls)
+    assert [c for c in calls if isinstance(c, int)] == [17, 17]
+    assert controller.view["showing"] is showing
 
 
 @pytest.mark.asyncio

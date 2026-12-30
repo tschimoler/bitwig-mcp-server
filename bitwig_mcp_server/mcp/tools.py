@@ -2288,6 +2288,11 @@ async def _set_track_active(
     (deactivated) tracks can't be selected, so they are shown for the duration.
     Pass show_hidden=False to leave the show/hide toggle alone.
 
+    The selection must be pushed as the target before the action is sent. If it
+    isn't, and the toggle is in use, the toggle is sent again and the selection
+    retried once. If the target still isn't selected, no action is sent, and the
+    view is still put back.
+
     With confirm=True, nothing is sent if the cache already shows the wanted state,
     and the reply says whether Bitwig pushed the new state. The action is never
     resent: a retry could undo it. Without it, the reply only says the action was sent.
@@ -2330,9 +2335,17 @@ async def _set_track_active(
         # Nothing is sent unless Bitwig is in front, so the toggle stays in step
         await bring_bitwig_to_front(verb)
 
-        # A toggle: the finally block sends it again to hide the tracks
-        if show_hidden:
+        # Each toggle flips the show/hide state. The count decides how the finally
+        # block leaves the view.
+        toggles = 0
+
+        def toggle() -> None:
+            nonlocal toggles
+            toggles += 1
             controller.client.run_action(_TOGGLE_DEACTIVATED_TRACKS_SLOT)
+
+        if show_hidden:
+            toggle()
         try:
             await asyncio.sleep(settings.show_tracks_delay)
             controller.client.select_track(track_index)
@@ -2348,6 +2361,28 @@ async def _set_track_active(
                     raise ValueError(f"Track {track_index} not found")
             # Read now: the index only means this track while all are showing
             track_name = get(f"/track/{track_index}/name")
+
+            # Never act on a selection Bitwig hasn't pushed as the target: the action
+            # would hit whichever track is selected instead
+            selected_address = f"/track/{track_index}/selected"
+            selected = await _wait_for_value(
+                controller, selected_address, _is_flag(True)
+            )
+            if not selected and show_hidden:
+                # Usually the first toggle hid tracks that were visible, so the target
+                # couldn't be selected. Show them again and select once more.
+                toggle()
+                await asyncio.sleep(settings.show_tracks_delay)
+                controller.client.select_track(track_index)
+                await asyncio.sleep(settings.select_track_delay)
+                selected = await _wait_for_value(
+                    controller, selected_address, _is_flag(True)
+                )
+            if not selected:
+                return (
+                    f'couldn\'t select track {track_index} "{track_name}"; '
+                    "nothing changed"
+                )
 
             if not active:
                 # Selecting can arm a track, and arm can't be cleared once it's
@@ -2374,8 +2409,11 @@ async def _set_track_active(
             try:
                 await asyncio.sleep(settings.hide_tracks_delay)
             finally:
-                if show_hidden:
-                    controller.client.run_action(_TOGGLE_DEACTIVATED_TRACKS_SLOT)
+                # With confirm, the tool leaves the view as it found it: an even
+                # number of toggles in total. Otherwise they end hidden, as
+                # _activate_confirmed expects.
+                if show_hidden and (toggles % 2 or not confirm):
+                    toggle()
 
     if not confirm:
         return (
