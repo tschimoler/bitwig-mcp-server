@@ -139,3 +139,8 @@ skip_empty = true
 [tool.coverage.run]
 branch = true
 source = ["bitwig_mcp_server"]
+
+[tool.deptry.per_rule_ignores]
+# scripts/h9_sysex.py declares python-rtmidi inline and is run with `uv run`;
+# scripts/h9_latency.py imports its sibling script h9_sysex
+DEP001 = ["rtmidi", "h9_sysex"]
