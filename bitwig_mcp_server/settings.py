@@ -194,6 +194,26 @@ class Settings(BaseSettings):
             "0 turns polling off"
         ),
     )
+    h9_write_gap: float = Field(
+        default=1.0,
+        ge=0,
+        description=(
+            "Minimum seconds between writes to the H9's sound. A write asked for sooner "
+            "waits; closer writes are not all heard"
+        ),
+    )
+    h9_presets_timeout: float = Field(
+        default=75.0,
+        gt=0,
+        description=(
+            "Seconds to wait for the H9's preset list. The pedal takes about 40 s to build "
+            "it over DIN"
+        ),
+    )
+    h9_presets_path: Path = Field(
+        default=Path("~/.config/bitwig-mcp/h9-presets.json"),
+        description="Where the H9's preset list is kept between runs",
+    )
 
     class Config:
         """Configuration for settings behavior."""

@@ -2,20 +2,31 @@
 
 The service opens one MIDI in/out pair on first use and keeps the last decoded preset. While the port is open it polls
 the preset every ``poll_interval`` seconds (0 turns polling off). Each request waits for its reply before the next one
-starts, so replies can't interleave. Bitwig must not also send SysEx to the same port (see the README).
+starts, so replies can't interleave; SysEx that isn't the awaited reply (for example H9 Control's function 0x60) is
+skipped. Bitwig must not also send SysEx to the same port (see the README).
 
-When the pedal stops answering, the state is kept but marked lost, the port is closed, and the next tool call tries to
-open it again. No tool raises for a missing pedal: they report "H9 not connected".
+Failures are kept apart so the tools can say what happened:
+
+- ``H9NotConnected``: the MIDI port is missing or can't be opened.
+- ``H9Unresponsive``: the port is open but the pedal didn't answer in time. The port stays open and polling goes on.
+- ``H9Busy``: the pedal is sending its preset list (about 40 s over DIN) and answers nothing else meanwhile.
+- ``H9NoPresetList``: the pedal sent an empty preset list.
+
+Only ``load_presets`` sends the preset-list request. The list is kept on disk, so a restart doesn't need another read.
 """
 
 from __future__ import annotations
 
+import json
 import logging
 import math
+import os
 import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
 from typing import Protocol, TypeVar
 
 from bitwig_mcp_server.h9.params import (
@@ -50,18 +61,36 @@ H9_TOOL_NAMES = frozenset(
 
 MAX_PRESET = 99
 REPLY_TIMEOUT = 1.0  # a current-preset reply took 193-330 ms on the pedal
-PRESETS_TIMEOUT = 30.0  # the 99-preset dump is about 24 KB
+DEFAULT_PRESETS_TIMEOUT = 75.0  # the pedal takes about 40 s to build the list over DIN
+DEFAULT_WRITE_GAP = 1.0  # writes closer than this are not all heard (UAT 2026-12-30)
 SELECT_SETTLE = 0.5  # seconds after a program change before the pedal is read back
 SELECT_CONFIRM = (
     3.0  # seconds to wait for the pedal to show the preset that was selected
 )
 PROGRAM_CHANNEL_16 = 0xCF  # program change on channel 16, where the pedal listens (system variable 203 = 17)
+BUSY_PRESETS = "sending its preset list (about 40 s over DIN)"
 
 _T = TypeVar("_T")
 
 
-class H9NotConnected(Exception):
-    """The pedal can't be reached: its MIDI port is missing, or it stopped replying."""
+class H9Error(Exception):
+    """A problem with the H9 that the tools report as text."""
+
+
+class H9NotConnected(H9Error):
+    """The H9's MIDI port is missing or can't be opened."""
+
+
+class H9Unresponsive(H9Error):
+    """The H9's port is open, but the pedal didn't answer in time."""
+
+
+class H9Busy(H9Error):
+    """The pedal is sending its preset list and can't answer anything else yet."""
+
+
+class H9NoPresetList(H9Error):
+    """The pedal sent an empty preset list."""
 
 
 class MidiPort(Protocol):
@@ -150,17 +179,30 @@ def raw_for(knob: KnobSpec, value: float, unit: str | None) -> int:
 
 
 @dataclass(frozen=True)
+class PresetList:
+    """The stored presets as read from the pedal, and when."""
+
+    saved_at: float  # epoch seconds when the list was read from the pedal
+    presets: dict[int, StoredPreset]
+    text: str  # the presets dump as the pedal sent it, kept so the list can be saved and parsed again
+
+
+@dataclass(frozen=True)
 class SelectResult:
     state: H9State  # what the pedal shows after the program change
     confirmed: bool  # the pedal shows the preset that was asked for
-    unsaved: bool  # the sound loaded before the switch differed from its stored preset, so it is gone now
+    # True: the sound loaded before the switch differed from its stored preset, so its edits are gone now.
+    # False: it matched. None: not checked, because the preset list isn't loaded yet.
+    unsaved: bool | None
 
 
 @dataclass(frozen=True)
 class SetResult:
     knob: KnobState  # the knob as the pedal reads it back
     raw_sent: int
-    confirmed: bool  # the read-back value is the one sent
+    confirmed: (
+        bool  # the stored value read back equals the one sent (the audio isn't checked)
+    )
 
 
 class H9Service:
@@ -173,14 +215,25 @@ class H9Service:
         poll_interval: float = 2.0,
         open_port: PortOpener = open_rtmidi_port,
         reply_timeout: float = REPLY_TIMEOUT,
+        presets_timeout: float = DEFAULT_PRESETS_TIMEOUT,
+        write_gap: float = DEFAULT_WRITE_GAP,
+        presets_path: Path | None = None,
+        clock: Callable[[], float] = time.monotonic,
         sleep: Callable[[float], None] = time.sleep,
     ) -> None:
         self._port_name = port_name
         self._poll_interval = poll_interval
         self._open_port = open_port
         self._reply_timeout = reply_timeout
+        self._presets_timeout = presets_timeout
+        self._write_gap = write_gap
+        self._presets_path = presets_path
+        self._clock = clock
         self._sleep = sleep
         self._lock = threading.RLock()
+        self._busy: str | None = (
+            None  # what the pedal is busy with; None when it answers
+        )
         self._port: MidiPort | None = None
         self._stop = threading.Event()
         self._poll_thread: threading.Thread | None = None
@@ -190,7 +243,10 @@ class H9Service:
         self._lost: str | None = (
             None  # why the pedal stopped answering; None while it answers
         )
-        self._presets: dict[int, StoredPreset] | None = None
+        self._presets: PresetList | None = None
+        self._last_change_at: float | None = (
+            None  # when the sound or the preset last changed
+        )
 
     # --- reading -----------------------------------------------------------
 
@@ -203,12 +259,17 @@ class H9Service:
     def lost_reason(self) -> str | None:
         return self._lost
 
+    @property
+    def busy_reason(self) -> str | None:
+        return self._busy
+
     def age(self) -> float:
         """Seconds since the last successful read."""
-        return time.monotonic() - self._read_at
+        return self._clock() - self._read_at
 
     def refresh(self, max_age: float = 0.0) -> H9State:
         """Return the current preset, reading the pedal unless the last read is younger than ``max_age`` seconds."""
+        self._check_free()
         with self._lock:
             if (
                 self._state is not None
@@ -219,34 +280,63 @@ class H9Service:
                 return self._state
             return self._read_state()
 
-    def presets(self, refresh: bool = False) -> dict[int, StoredPreset]:
-        """The stored presets, keyed by number. Read from the pedal once, unless ``refresh`` is set."""
+    def cached_presets(self) -> PresetList | None:
+        """The saved preset list, from memory or from disk. Never sends anything to the pedal."""
         with self._lock:
-            if self._presets is None or refresh:
+            if self._presets is None:
+                self._presets = self._load_saved()
+            return self._presets
+
+    def load_presets(self, refresh: bool = False) -> PresetList:
+        """The stored presets. The only call that asks the pedal for them: once, unless ``refresh`` is set.
+
+        Takes about 40 s over DIN, during which the pedal answers nothing else.
+        """
+        if not refresh:
+            cached = self.cached_presets()
+            if cached is not None:
+                return cached
+        self._check_free()
+        self._busy = BUSY_PRESETS  # set before the lock, so other tools see it at once
+        try:
+            with self._lock:
                 payload = self._call(
                     lambda port: self._request(
-                        port, build(PRESETS_WANT), PRESETS_DUMP, PRESETS_TIMEOUT
+                        port, build(PRESETS_WANT), PRESETS_DUMP, self._presets_timeout
                     )
                 )
-                self._presets = parse_presets(payload.decode("ascii", errors="replace"))
-            return self._presets
+        finally:
+            self._busy = None
+        text = payload.decode("ascii", errors="replace")
+        if not text.replace("\0", "").strip():
+            raise H9NoPresetList(
+                "The H9 sent an empty preset list, which it does while H9 Control is open. Quit H9 Control, "
+                "power-cycle the pedal, then run h9_list_presets again."
+            )
+        result = PresetList(
+            saved_at=time.time(), presets=parse_presets(text), text=text
+        )
+        with self._lock:
+            self._presets = result
+        self._save(result)
+        return result
 
     # --- changing the pedal -----------------------------------------------
 
     def select_preset(self, target: int | str) -> SelectResult:
         """Load a stored preset by number or name, then read the pedal back to confirm it.
 
-        Loading a preset discards the unsaved sound, so the sound is read first and flagged if it differs from its
-        stored preset.
+        Loading a preset discards the unsaved sound. If the preset list is loaded, the sound is compared with its
+        stored preset first. This never asks the pedal for the list.
         """
+        self._check_free()
         with self._lock:
             number = self._preset_number(target)
             before = self._read_state()
-            stored = self.presets().get(before.preset)
-            unsaved = stored is not None and sound_fields(stored.dump) != sound_fields(
-                self._dump
-            )
+            unsaved = self._unsaved(before)
+            self._wait_gap()
             self._call(lambda port: port.send(bytes([PROGRAM_CHANNEL_16, number - 1])))
+            self._last_change_at = self._clock()
             after = self._settle(number)
             return SelectResult(
                 state=after, confirmed=after.preset == number, unsaved=unsaved
@@ -255,8 +345,11 @@ class H9Service:
     def set_parameter(self, name: str, value: float, unit: str | None) -> SetResult:
         """Set one knob of the current algorithm by name, by writing the whole preset back and reading it again.
 
-        The pedal sends no reply to a write, so the read-back is the only confirmation. Nothing is resent.
+        Writes are kept at least ``write_gap`` seconds apart: a write asked for sooner waits. The pedal sends no
+        reply to a write, so the read-back is the only check, and it confirms the stored value, not the audio.
+        Nothing is resent.
         """
+        self._check_free()
         with self._lock:
             state = self._read_state()
             spec = lookup_algorithm(state.module, state.algorithm_index)
@@ -273,7 +366,9 @@ class H9Service:
             )
             text = write_knob(self._dump, HEX_KNOB_ORDER.index(knob.knob) + 1, raw)
             payload = text.encode("ascii")
+            self._wait_gap()
             self._call(lambda port: port.send(build(PROGRAM_DUMP, payload)))
+            self._last_change_at = self._clock()
             after = self._read_state()
             read_back = next(k for k in after.knobs if k.knob == knob.knob)
             return SetResult(
@@ -286,6 +381,11 @@ class H9Service:
             self._drop_port()
 
     # --- internals ---------------------------------------------------------
+
+    def _check_free(self) -> None:
+        busy = self._busy
+        if busy is not None:
+            raise H9Busy(f"The H9 is busy {busy}, so it can't answer yet.")
 
     def _preset_number(self, target: int | str) -> int:
         if isinstance(target, int) and not isinstance(target, bool):
@@ -305,8 +405,13 @@ class H9Service:
 
     def _number_by_name(self, text: str) -> int:
         """Find a stored preset by name. Names are cut to 16 characters, so the full name also matches its first 16."""
+        cached = self.cached_presets()
+        if cached is None:
+            raise ValueError(
+                "selecting by name needs the preset list: run h9_list_presets once first"
+            )
         key = text.upper()
-        presets = list(self.presets().values())
+        presets = list(cached.presets.values())
         # An exact name (or the first 16 characters of the given name) wins over a partial match.
         matches = [p for p in presets if p.name.upper() in {key, key[:16]}]
         if not matches:
@@ -319,6 +424,22 @@ class H9Service:
                 f'"{text}" matches several presets ({numbers}); give the number'
             )
         return matches[0].number
+
+    def _unsaved(self, state: H9State) -> bool | None:
+        cached = self.cached_presets()
+        if cached is None:
+            return None
+        stored = cached.presets.get(state.preset)
+        if stored is None:
+            return None
+        return sound_fields(stored.dump) != sound_fields(self._dump)
+
+    def _wait_gap(self) -> None:
+        if self._last_change_at is None:
+            return
+        wait = self._write_gap - (self._clock() - self._last_change_at)
+        if wait > 0:
+            self._sleep(wait)
 
     def _settle(self, number: int) -> H9State:
         self._sleep(SELECT_SETTLE)
@@ -358,7 +479,7 @@ class H9Service:
         self._state, self._dump, self._read_at, self._lost = (
             state,
             text,
-            time.monotonic(),
+            self._clock(),
             None,
         )
         return state
@@ -375,6 +496,7 @@ class H9Service:
             if reply is None:
                 raise TimeoutError(f"no 0x{reply_code:02X} reply in {timeout:g} s")
             parsed = parse(reply)
+            # Anything else (H9 Control's function 0x60, for example) is not this reply: skip it.
             if parsed is not None and parsed[1] == reply_code:
                 return parsed[2]
 
@@ -398,16 +520,26 @@ class H9Service:
         return None
 
     def _call(self, action: Callable[[MidiPort], _T]) -> _T:
-        """Run one action on the port, opening it if needed. A failure marks the pedal lost and raises H9NotConnected."""
+        """Run one action on the port, opening it if needed.
+
+        A missing or failing port is dropped, so the next call reopens it. A timeout keeps the port: the pedal may just
+        be busy, and polling goes on.
+        """
         with self._lock:
             try:
                 return action(self._ensure_port())
             except H9NotConnected as error:
-                self._mark_lost(str(error))
+                self._mark_lost(str(error), drop=True)
                 raise
-            except (TimeoutError, OSError) as error:
-                reason = f'H9 not connected (no reply from the pedal on the MIDI port matching "{self._port_name}": {error})'
-                self._mark_lost(reason)
+            except (
+                TimeoutError
+            ) as error:  # before OSError: TimeoutError is a subclass of it
+                reason = f'The H9 didn\'t answer on the MIDI port matching "{self._port_name}" ({error}).'
+                self._mark_lost(reason, drop=False)
+                raise H9Unresponsive(reason) from error
+            except OSError as error:
+                reason = f"H9 not connected (MIDI error: {error})"
+                self._mark_lost(reason, drop=True)
                 raise H9NotConnected(reason) from error
 
     def _ensure_port(self) -> MidiPort:
@@ -417,10 +549,11 @@ class H9Service:
             self._start_polling()
         return self._port
 
-    def _mark_lost(self, reason: str) -> None:
+    def _mark_lost(self, reason: str, *, drop: bool) -> None:
         self._lost = reason
-        self._drop_port()
-        logger.warning("H9 lost: %s", reason)
+        if drop:
+            self._drop_port()
+        logger.warning("H9: %s", reason)
 
     def _drop_port(self) -> None:
         if self._port is not None:
@@ -441,15 +574,55 @@ class H9Service:
             self._poll_once()
 
     def _poll_once(self) -> None:
-        with self._lock:
-            if (
-                self._port is None
-            ):  # not open: nothing to poll until a tool call opens it
-                return
-            try:
-                self._read_state()
-            except (H9NotConnected, ValueError) as error:
-                logger.warning("H9 poll failed: %s", error)
+        """Read the preset once, reopening the port if it was dropped. Skips when busy or when a request holds the lock."""
+        if self._busy is not None:
+            return
+        if not self._lock.acquire(blocking=False):
+            return
+        try:
+            self._read_state()
+        except H9Error as error:
+            logger.debug("H9 poll: %s", error)
+        except ValueError as error:
+            logger.warning("H9 poll could not decode the preset: %s", error)
+        finally:
+            self._lock.release()
+
+    # --- the saved preset list ---------------------------------------------
+
+    def _load_saved(self) -> PresetList | None:
+        path = self._presets_path
+        if path is None or not path.exists():
+            return None
+        try:
+            saved = json.loads(path.read_text(encoding="utf-8"))
+            return PresetList(
+                saved_at=float(saved["saved_at"]),
+                presets=parse_presets(saved["text"]),
+                text=saved["text"],
+            )
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            logger.warning("ignoring the saved H9 preset list at %s: %s", path, error)
+            return None
+
+    def _save(self, result: PresetList) -> None:
+        path = self._presets_path
+        if path is None:
+            return
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            temporary = path.with_name(path.name + ".tmp")
+            temporary.write_text(
+                json.dumps({"saved_at": result.saved_at, "text": result.text}),
+                encoding="utf-8",
+            )
+            os.replace(temporary, path)
+        except OSError as error:
+            logger.warning("could not save the H9 preset list to %s: %s", path, error)
+
+
+def describe_saved_at(saved_at: float) -> str:
+    return datetime.fromtimestamp(saved_at).strftime("%Y-%m-%d %H:%M")
 
 
 _service: H9Service | None = None
@@ -465,18 +638,28 @@ def get_h9_service() -> H9Service:
 
             settings = get_settings()
             _service = H9Service(
-                settings.h9_midi_port, poll_interval=settings.h9_poll_interval
+                settings.h9_midi_port,
+                poll_interval=settings.h9_poll_interval,
+                presets_timeout=settings.h9_presets_timeout,
+                write_gap=settings.h9_write_gap,
+                presets_path=settings.h9_presets_path.expanduser(),
             )
         return _service
 
 
 __all__ = [
     "H9_TOOL_NAMES",
+    "H9Busy",
+    "H9Error",
+    "H9NoPresetList",
     "H9NotConnected",
     "H9Service",
+    "H9Unresponsive",
     "MidiPort",
+    "PresetList",
     "SelectResult",
     "SetResult",
+    "describe_saved_at",
     "get_h9_service",
     "raw_for",
 ]

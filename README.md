@@ -190,12 +190,18 @@ These tools talk to the H9 over MIDI and work without Bitwig. The pedal is on po
 `BITWIG_MCP_H9_POLL_INTERVAL` is how often the current preset is read, in seconds (default 2; 0 turns polling off).
 
 - **h9_status**: The current preset, its algorithm, and the ten knobs by name
-- **h9_list_presets**: The 99 stored presets with their algorithms
-- **h9_select_preset**: Load a preset by number or name, then confirm it from the pedal
-- **h9_set_parameter**: Set a knob by name. Knobs with no known scale take `unit="percent"` or `unit="raw"`
+- **h9_list_presets**: The 99 stored presets with their algorithms. The list is saved in `~/.config/bitwig-mcp/h9-presets.json`, so only the first call (or `refresh=true`) reads it from the pedal. That read takes about 40 s over DIN, and the pedal answers nothing else meanwhile, so don't run it during a performance
+- **h9_select_preset**: Load a preset by number, or by name once the list is loaded, then confirm it from the pedal. Selecting by number works without the list, but then the unsaved-edit check is skipped
+- **h9_set_parameter**: Set a knob by name. Knobs with no known scale take `unit="percent"` or `unit="raw"`. The reply confirms the stored value reads back; it doesn't check the audio
+
+Writes to the sound are at least `BITWIG_MCP_H9_WRITE_GAP` seconds apart (default 1 s). A write asked for sooner waits.
+`BITWIG_MCP_H9_PRESETS_TIMEOUT` (default 75 s) is how long the preset list may take.
+
+If `h9_list_presets` comes back empty, quit H9 Control and power-cycle the pedal, then try again. H9 Control leaves the
+pedal sending its own messages, which the server ignores.
 
 Bitwig must not also send SysEx to the H9's port (for example an H9 controller script), or the pedal's replies can
-interleave.
+interleave. H9 Control can stay open, but its knob display won't refresh after the server changes a knob.
 
 ## Available Resources
 

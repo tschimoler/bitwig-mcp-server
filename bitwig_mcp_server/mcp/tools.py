@@ -109,16 +109,27 @@ def get_bitwig_tools() -> List[Tool]:
             name="h9_list_presets",
             description=(
                 "List the H9's 99 stored presets with their names (cut to 16 characters) and "
-                "algorithms. Reads every preset from the pedal, which takes a few seconds"
+                "algorithms. The list is saved, so later calls are instant. Reading it from the "
+                "pedal takes about 40 s over DIN, and the pedal answers nothing else meanwhile: "
+                "don't use it during a performance. refresh=true re-reads it from the pedal"
             ),
-            inputSchema={"type": "object", "properties": {}},
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "refresh": {
+                        "type": "boolean",
+                        "description": "Re-read the list from the pedal (about 40 s) instead of using the saved copy",
+                    }
+                },
+            },
         ),
         Tool(
             name="h9_select_preset",
             description=(
-                "Load a stored preset on the H9 by number (1-99) or name (see h9_list_presets), "
-                "then read the pedal back to confirm it. Loading discards the unsaved sound, and "
-                "the reply says if the sound it replaced was unsaved"
+                "Load a stored preset on the H9 by number (1-99), or by name once the list is loaded "
+                "(see h9_list_presets), then read the pedal back to confirm it. Loading discards the "
+                "unsaved sound; the reply says if it was unsaved, or that the check couldn't run "
+                "because the list isn't loaded"
             ),
             inputSchema={
                 "type": "object",

@@ -1,7 +1,8 @@
 """The four H9 tools: argument checks and the text they reply with (PRU-37).
 
-These tools don't need Bitwig. Each one talks to the H9 through the state service and reports "H9 not connected"
-when the pedal can't be reached, rather than raising.
+These tools don't need Bitwig. Each one talks to the H9 through the state service. Problems with the pedal come back as
+text that says what happened (missing port, no answer, busy, empty list), with the last known state where there is one.
+Only bad arguments raise.
 """
 
 from __future__ import annotations
@@ -10,10 +11,12 @@ from typing import Any
 
 from bitwig_mcp_server.h9.params import RAW_MAX, H9State, KnobState
 from bitwig_mcp_server.h9.service import (
-    H9NotConnected,
+    H9Error,
     H9Service,
+    PresetList,
     SelectResult,
     SetResult,
+    describe_saved_at,
     get_h9_service,
 )
 
@@ -28,13 +31,13 @@ def run_h9_tool(name: str, arguments: dict[str, Any]) -> str:
         if name == "h9_status":
             return format_state(service.refresh(max_age=STATUS_MAX_AGE))
         if name == "h9_list_presets":
-            return _list_presets(service)
+            return _list_presets(service, arguments)
         if name == "h9_select_preset":
             return _select_preset(service, arguments)
         if name == "h9_set_parameter":
             return _set_parameter(service, arguments)
-    except H9NotConnected as error:
-        return _not_connected(service, error)
+    except H9Error as error:
+        return _unavailable(service, error)
     raise ValueError(f"unknown H9 tool: {name}")
 
 
@@ -57,18 +60,30 @@ def _describe_knob(knob: KnobState) -> str:
     return f"raw 0x{knob.raw:04x}, {percent:.1f} % of range (no known units)"
 
 
-def _not_connected(service: H9Service, error: H9NotConnected) -> str:
+def _unavailable(service: H9Service, error: H9Error) -> str:
+    """The pedal's problem as text, with the last known state (and its age) when there is one."""
     last = service.last_state
     if last is None:
         return str(error)
     return f"{error}\nLast known state, read {service.age():.0f} s ago:\n{format_state(last)}"
 
 
-def _list_presets(service: H9Service) -> str:
-    presets = service.presets(refresh=True)
-    lines = [f"{len(presets)} stored presets (names are cut to 16 characters):"]
-    for number in sorted(presets):
-        preset = presets[number]
+def _list_presets(service: H9Service, arguments: dict[str, Any]) -> str:
+    refresh = arguments.get("refresh", False)
+    if not isinstance(refresh, bool):
+        raise ValueError("refresh must be true or false")
+    presets = service.load_presets(refresh=refresh)
+    return _presets_text(presets)
+
+
+def _presets_text(presets: PresetList) -> str:
+    listed = presets.presets
+    lines = [
+        f"{len(listed)} stored presets, read from the pedal {describe_saved_at(presets.saved_at)} "
+        "(names are cut to 16 characters):"
+    ]
+    for number in sorted(listed):
+        preset = listed[number]
         lines.append(
             f"{number:>2}  {preset.name:<16}  {preset.state.algorithm} ({preset.state.module_name})"
         )
@@ -79,8 +94,7 @@ def _select_preset(service: H9Service, arguments: dict[str, Any]) -> str:
     target = arguments.get("preset")
     if isinstance(target, bool) or not isinstance(target, (int, str)):
         raise ValueError("preset must be a number 1 to 99 or a stored preset name")
-    result = service.select_preset(target)
-    return _select_text(result)
+    return _select_text(service.select_preset(target))
 
 
 def _select_text(result: SelectResult) -> str:
@@ -95,7 +109,12 @@ def _select_text(result: SelectResult) -> str:
             f'Sent the program change, but the pedal reads preset {state.preset} "{state.preset_name}". '
             "Not confirmed; check the pedal."
         )
-    if result.unsaved:
+    if result.unsaved is None:
+        text += (
+            "\nNote: couldn't check for unsaved edits, because the preset list isn't loaded. "
+            "Run h9_list_presets once to enable the check."
+        )
+    elif result.unsaved:
         text += (
             "\nNote: the sound loaded before the switch differed from its stored preset, so its unsaved "
             "edits are gone."
@@ -113,8 +132,7 @@ def _set_parameter(service: H9Service, arguments: dict[str, Any]) -> str:
     unit = arguments.get("unit")
     if unit is not None and not isinstance(unit, str):
         raise ValueError('unit must be "percent" or "raw"')
-    result = service.set_parameter(name, float(value), unit)
-    return _set_text(result)
+    return _set_text(service.set_parameter(name, float(value), unit))
 
 
 def _set_text(result: SetResult) -> str:
@@ -124,4 +142,8 @@ def _set_text(result: SetResult) -> str:
             f"Sent {knob.name} as raw 0x{result.raw_sent:04x}, but the pedal reads raw 0x{knob.raw:04x}. "
             "Not confirmed; check the pedal."
         )
-    return f"Set {knob.name} to {_describe_knob(knob)}. Read back from the pedal, confirmed."
+    # The read-back confirms the value the pedal stores. It does not show that the audio changed.
+    return (
+        f"Set {knob.name} to {_describe_knob(knob)}. The pedal's stored value reads back as sent; "
+        "this does not check the audio."
+    )
