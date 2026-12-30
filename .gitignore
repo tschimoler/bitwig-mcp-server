@@ -145,8 +145,6 @@ cython_debug/
 # Claude Code local settings
 .claude/
 
-# Generated pip export (deps are managed via pyproject.toml/uv.lock)
-requirements.txt
 
 # Large reference docs kept locally, not in version control
 docs/DrivenByMoss-Manual.pdf

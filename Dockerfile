@@ -25,4 +25,4 @@ EXPOSE 8000
 EXPOSE 9000
 
 # Run the Bitwig MCP Server
-CMD ["python", "-m", "bitwig_mcp_server"]
+CMD ["uv", "run", "python", "-m", "bitwig_mcp_server"]
