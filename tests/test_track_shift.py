@@ -7,6 +7,8 @@ track names and publishes it into the cache the way DrivenByMoss does. A test th
 wants a push to be late or missing changes what the fake client does on a call.
 """
 
+from unittest.mock import AsyncMock, patch
+
 import pytest
 
 from bitwig_mcp_server.mcp.resources import _read_track_resource
@@ -16,6 +18,17 @@ from bitwig_mcp_server.osc.server import BitwigOSCServer
 from .test_tools import _controller_with_messages
 
 BANK = 16
+TOOLS = "bitwig_mcp_server.mcp.tools"
+
+
+@pytest.fixture(autouse=True)
+def bitwig_in_front():
+    """Stands in for osascript and the focus wait, so no test brings Bitwig forward."""
+    with (
+        patch(f"{TOOLS}.bring_bitwig_to_front", new_callable=AsyncMock) as front,
+        patch(f"{TOOLS}.asyncio.sleep", new_callable=AsyncMock),
+    ):
+        yield front
 
 
 class _Project:
@@ -235,6 +248,86 @@ def _project_with_add_pushes(names, bank=BANK, pushes=True):
 
     project.controller.client.add_track.side_effect = add
     return project
+
+
+@pytest.mark.asyncio
+async def test_duplicate_focuses_track_headers_before_sending(bitwig_in_front):
+    """Bitwig ignores the duplicate unless it is in front with the headers focused."""
+    project = _project_with_duplicate_pushes(["Kick", "Grandmother", "Snare"])
+    calls = []
+    bitwig_in_front.side_effect = lambda action: calls.append("front")
+    project.controller.client.run_action.side_effect = lambda slot: calls.append(
+        f"action {slot}"
+    )
+    sent = project.controller.client.duplicate_track.side_effect
+
+    def duplicate(index):
+        calls.append("duplicate")
+        sent(index)
+
+    project.controller.client.duplicate_track.side_effect = duplicate
+
+    text = await _run(project, "duplicate_track", {"track_index": 2})
+
+    assert calls == ["front", "action 16", "duplicate"]
+    assert text == 'Duplicated track 2: the copy is track 3 "Grandmother 2".'
+
+
+@pytest.mark.asyncio
+async def test_duplicate_past_the_bank_still_focuses_first(bitwig_in_front):
+    project = _Project([f"Track {i}" for i in range(1, BANK + 1)])
+
+    text = await _run(project, "duplicate_track", {"track_index": BANK})
+
+    bitwig_in_front.assert_awaited_once()
+    project.controller.client.run_action.assert_called_once_with(16)
+    project.controller.client.duplicate_track.assert_called_once_with(BANK)
+    assert text.startswith(f"Track {BANK} duplicated. The copy is past")
+
+
+@pytest.mark.asyncio
+async def test_duplicate_not_sent_when_bitwig_cannot_come_front(bitwig_in_front):
+    """If Bitwig stays behind, nothing is sent, so the copy is never silently lost."""
+    project = _project_with_duplicate_pushes(["Kick", "Grandmother", "Snare"])
+    bitwig_in_front.side_effect = RuntimeError(
+        "Bitwig didn't come to the front, so the duplicate would be ignored."
+    )
+
+    text = await _run(project, "duplicate_track", {"track_index": 2})
+
+    project.controller.client.run_action.assert_not_called()
+    project.controller.client.duplicate_track.assert_not_called()
+    assert text.startswith("Error: Bitwig didn't come to the front")
+    assert project.tracks == ["Kick", "Grandmother", "Snare"]
+
+
+@pytest.mark.asyncio
+async def test_duplicate_unmapped_focus_slot_sends_nothing(
+    bitwig_in_front, monkeypatch
+):
+    """Slot 16 unmapped would run Undo, so nothing is brought forward or sent."""
+    mapped = [slot for slot in range(1, 18) if slot != 16]
+    monkeypatch.setenv("BITWIG_MCP_MAPPED_ACTION_SLOTS", str(mapped))
+    project = _project_with_duplicate_pushes(["Kick", "Grandmother", "Snare"])
+
+    text = await _run(project, "duplicate_track", {"track_index": 2})
+
+    assert "Action slot 16 isn't listed as mapped" in text
+    bitwig_in_front.assert_not_called()
+    project.controller.client.run_action.assert_not_called()
+    project.controller.client.duplicate_track.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_duplicate_invalid_index_brings_nothing_forward(bitwig_in_front):
+    project = _project_with_duplicate_pushes(["Kick", "Grandmother", "Snare"])
+
+    text = await _run(project, "duplicate_track", {"track_index": 0})
+
+    assert "Invalid track_index" in text
+    bitwig_in_front.assert_not_called()
+    project.controller.client.run_action.assert_not_called()
+    project.controller.client.duplicate_track.assert_not_called()
 
 
 @pytest.mark.asyncio

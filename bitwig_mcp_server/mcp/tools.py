@@ -603,7 +603,11 @@ def get_bitwig_tools() -> List[Tool]:
         ),
         Tool(
             name="duplicate_track",
-            description="Duplicate a track",
+            description=(
+                "Duplicate a track. Brings Bitwig to the front and focuses its track "
+                "headers first (macOS), since Bitwig ignores the duplicate otherwise, "
+                "then reports the copy from the track list."
+            ),
             inputSchema={
                 "type": "object",
                 "properties": {
@@ -1616,7 +1620,27 @@ async def _delete_track(
 
 
 async def _duplicate_track(controller: BitwigOSCController, track_index: int) -> str:
-    """Duplicate a track and report the copy from what Bitwig sent for it."""
+    """Bring Bitwig forward, then duplicate the track and report the copy.
+
+    Bitwig ignores the duplicate while another app is in front, and also while
+    focus is outside the track headers (after editing a device, for example). So
+    the track-header focus action is sent after Bitwig comes forward, as
+    _set_track_active does. Nothing is sent unless both steps are possible.
+    """
+    settings = get_settings()
+    # Checked first, so an unmapped slot can't run Undo
+    _require_mapped_slot(_FOCUS_TRACK_HEADERS_SLOT, settings)
+    async with _action_lock:
+        await bring_bitwig_to_front("the duplicate")
+        controller.client.run_action(_FOCUS_TRACK_HEADERS_SLOT)
+        await asyncio.sleep(settings.focus_track_header_delay)
+        return await _send_duplicate_track(controller, track_index)
+
+
+async def _send_duplicate_track(
+    controller: BitwigOSCController, track_index: int
+) -> str:
+    """Send the duplicate and report the copy from what Bitwig sent for it."""
     copy_index = track_index + 1
     if copy_index > track_bank_size(controller):
         controller.client.duplicate_track(track_index)
