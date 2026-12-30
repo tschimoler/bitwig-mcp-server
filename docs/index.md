@@ -6,3 +6,7 @@
 [![License](https://img.shields.io/github/license/jxstanford/bitwig-mcp-server)](https://img.shields.io/github/license/jxstanford/bitwig-mcp-server)
 
 MCP server for Bitwig Studio.
+
+## Reference
+
+- [Bitwig actions catalog](bitwig-actions.md): all 782 Bitwig actions in 20 categories, the 20 DrivenByMoss action slots and how to trigger them over OSC.

@@ -27,6 +27,10 @@ uv is the only Python toolchain. `.python-version` pins 3.12, so `.venv` is buil
 
 OSC reference: https://github.com/git-moss/DrivenByMoss-Documentation/blob/master/Generic-Tools-Protocols/Open-Sound-Control-(OSC).md
 
+## Reference
+
+- `docs/bitwig-actions.md`: the catalog of all 782 Bitwig actions and the 20 DrivenByMoss action slots (the `/action/{slot}` IDs and the slot map).
+
 ## Conventions
 
 - A new tool needs: a schema in `get_bitwig_tools()`, a branch in `execute_tool()`, its name in the list in `tests/test_tools.py::test_get_bitwig_tools`, and unit tests.
