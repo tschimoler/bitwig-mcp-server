@@ -68,6 +68,7 @@ def test_get_bitwig_tools():
         "remove_device",
         "duplicate_device",
         "select_parameter_page",
+        "set_device_parameter_by_name",
         "reset_device_parameter",
         "next_device_page",
         "previous_device_page",
