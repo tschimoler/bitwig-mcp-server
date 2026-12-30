@@ -15,14 +15,16 @@ for a CC unless it is configured to echo one. Its "send lateness" is Mac-side sc
 does not include the wire. A 3-byte CC takes about 0.96 ms on 5-pin DIN, so DIN tops out near
 1000 CC/s, and rates near that will show up in the probe and in the pedal, not in send lateness.
 
-    uv run scripts/h9_latency.py roundtrip --count 100 --transport din
-    uv run scripts/h9_latency.py ramp --rate 100 --seconds 10 --transport din
-    uv run scripts/h9_latency.py ramp --rate 300 --seconds 10 --transport din
-    uv run scripts/h9_latency.py ramp --rate 1000 --seconds 10 --transport din
+    uv run scripts/h9_latency.py --in "micro lite Port 5" --out "micro lite Port 5" --transport din roundtrip --count 100
+    uv run scripts/h9_latency.py --in "micro lite Port 5" --out "micro lite Port 5" --transport din ramp --rate 100 --seconds 10
+    uv run scripts/h9_latency.py --in "micro lite Port 5" --out "micro lite Port 5" --transport din ramp --rate 300 --seconds 10
+    uv run scripts/h9_latency.py --in "micro lite Port 5" --out "micro lite Port 5" --transport din ramp --rate 1000 --seconds 10
 
-The port defaults to the first one with "H9" in its name, as in h9_sysex.py. For DIN through the
-micro lite, pass the micro lite's port names with --in and --out (list them with
-`uv run scripts/h9_sysex.py ports`). Each run writes its samples and summary to --out-dir as JSON.
+--in, --out, --transport and --out-dir are options of the script as a whole, so they go before the
+subcommand (roundtrip or ramp), not after it. The port defaults to the first one with "H9" in its
+name, as in h9_sysex.py. For DIN through the micro lite, pass the micro lite's port names as above
+(list them with `uv run scripts/h9_sysex.py ports`). Each run writes its samples and summary to
+--out-dir as JSON.
 """
 
 import argparse
