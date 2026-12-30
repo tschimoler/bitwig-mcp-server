@@ -13,6 +13,8 @@ make test-integration    # needs Bitwig running with DrivenByMoss OSC; only when
 
 Formatting is ruff-format (there is no black). Run `make test` once before you change anything, so you know which failures were already there.
 
+uv is the only Python toolchain. `.python-version` pins 3.12, so `.venv` is built on uv's Python. Run tools through `uv run`: `uv run pytest tests/test_tools.py::test_get_bitwig_tools`, `uv run mypy`, `uv run ruff check`. Don't use pip, conda or a bare `python`. The Makefile targets already call `uv run`.
+
 ## Code map
 
 - `bitwig_mcp_server/osc/client.py`: `BitwigOSCClient`, one method per OSC address sent to Bitwig.

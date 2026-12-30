@@ -62,11 +62,14 @@ git clone git@github.com:YOUR_NAME/bitwig-mcp-server.git
 cd bitwig-mcp-server
 ```
 
-Then, install and activate the environment with:
+Then, install the environment with:
 
 ```bash
 uv sync
 ```
+
+`uv` installs the Python version pinned in `.python-version` (3.12) and builds `.venv` from `uv.lock`.
+Run tools with `uv run`, for example `uv run pytest`; there is no need to activate the venv.
 
 4. Install pre-commit to run linters/formatters at commit time:
 

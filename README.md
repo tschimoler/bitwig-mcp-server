@@ -23,7 +23,7 @@ not all functionality may work as expected.**
 
 ### Prerequisites
 
-- Python 3.10+
+- [uv](https://docs.astral.sh/uv/) (it installs the project's Python 3.12 for you; no other Python toolchain is used)
 - [Bitwig Studio](https://www.bitwig.com/) 5.2+
 - [Driven by Moss](https://www.mossgrabers.de/Software/Bitwig/Bitwig.html#5.2) 5.2+
 - [Claude Desktop](https://claude.ai/download) app with MCP support
@@ -35,7 +35,7 @@ not all functionality may work as expected.**
 git clone https://github.com/jxstanford/bitwig-mcp-server.git
 cd bitwig-mcp-server
 
-# Install dependencies
+# Install dependencies (creates .venv from uv.lock)
 uv sync
 ```
 
@@ -56,18 +56,29 @@ uv sync
 
 ```bash
 # Run the server with default settings
-python -m bitwig_mcp_server
+uv run python -m bitwig_mcp_server
 
 # Or run with custom settings
-python -m bitwig_mcp_server --host 127.0.0.1 --send-port 8000 --receive-port 9000 --transport stdio --debug
+uv run python -m bitwig_mcp_server --host 127.0.0.1 --send-port 8000 --receive-port 9000 --transport stdio --debug
 ```
 
 ### 3. Add to Claude Desktop
 
-```bash
-# Install the server in Claude Desktop
-mcp install bitwig_mcp_server/__main__.py
+Add this entry under `mcpServers` in Claude Desktop's config file
+(`~/Library/Application Support/Claude/claude_desktop_config.json` on macOS):
+
+```json
+"bitwig-mcp": {
+  "command": "/ABSOLUTE/PATH/TO/uv",
+  "args": ["run", "--project", "/ABSOLUTE/PATH/TO/bitwig-mcp-server", "python", "-m", "bitwig_mcp_server"]
+}
 ```
+
+- `command`: the absolute path to `uv` (`which uv`). Claude Desktop does not load your shell's
+  `PATH`, so a bare `uv` will not start.
+- `--project`: the absolute path to this repository.
+- `uv run` syncs the environment from `uv.lock` each time the server starts, so after a
+  dependency change, fully quit and reopen Claude Desktop.
 
 Then open Claude Desktop and select the Bitwig MCP Server from the MCP Servers dropdown.
 
@@ -209,7 +220,7 @@ The server can be configured through:
 ### Command Line Arguments
 
 ```bash
-python -m bitwig_mcp_server --help
+uv run python -m bitwig_mcp_server --help
 ```
 
 ## Development
@@ -222,6 +233,15 @@ uv sync
 
 # Install pre-commit hooks
 uv run pre-commit install
+```
+
+uv is the only Python toolchain for this project. `.python-version` pins Python 3.12, so
+`uv sync` builds `.venv` on uv's own Python. Run every tool through `uv run`
+(`uv run pytest`, `uv run mypy`, `uv run python -m bitwig_mcp_server`), not through a
+conda env or `pip`. To rebuild a `.venv` made by another interpreter:
+
+```bash
+rm -rf .venv && uv sync
 ```
 
 ### Running Tests

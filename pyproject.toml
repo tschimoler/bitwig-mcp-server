@@ -39,8 +39,8 @@ bitwig-browser-index = "bitwig_mcp_server.utils.index_browser:main"
 bitwig-device-recommend = "bitwig_mcp_server.utils.recommend_devices:main"
 bitwig-enhance-index = "bitwig_mcp_server.utils.enhance_index:main"
 
-[tool.uv]
-dev-dependencies = [
+[dependency-groups]
+dev = [
     "pytest>=7.2.0",
     "pytest-asyncio>=0.25.3",
     "pre-commit>=2.20.0",
